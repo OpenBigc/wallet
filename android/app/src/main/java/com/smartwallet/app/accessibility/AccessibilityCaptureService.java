@@ -255,6 +255,7 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
         if (PaymentPageDetector.isPaymentSuccessPage(texts)) {
             matchedBy = "payment-page";
         } else if (
+            PaymentPageDetector.supportsRememberedPages(packageValue) &&
             RememberedPageStore.hasPackage(RememberedPageStore.cached(), packageValue) &&
             PaymentPageDetector.hasAmount(texts) &&
             RememberedPageStore.matches(
@@ -327,6 +328,9 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
             return null;
         }
         String packageName = root.getPackageName().toString();
+        if (!PaymentPageDetector.supportsRememberedPages(packageName)) {
+            return null;
+        }
         String activityName = activityFor(packageName);
         String structureFingerprint = buildStructureFingerprint(root);
         if (
@@ -368,8 +372,10 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
             AccessibilityNodeInfo node = nodes.pop();
             int depth = depths.pop();
             visited++;
-            addText(texts, node.getText());
-            addText(texts, node.getContentDescription());
+            if (node.isVisibleToUser()) {
+                addText(texts, node.getText());
+                addText(texts, node.getContentDescription());
+            }
             if (depth >= MAX_NODE_DEPTH) {
                 continue;
             }
@@ -413,9 +419,7 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
         pendingCaptureManual = manual;
 
         if (!manual) {
-            // 自动触发时通知栏未展开，直接截图
-            mainHandler.removeCallbacks(delayedScreenshotRunnable);
-            mainHandler.post(delayedScreenshotRunnable);
+            takeScreenshotNow(pendingScreenshotReason);
             return;
         }
 

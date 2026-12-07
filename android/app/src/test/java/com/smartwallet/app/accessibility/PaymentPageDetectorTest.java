@@ -21,6 +21,30 @@ public class PaymentPageDetectorTest {
     }
 
     @Test
+    public void detectsAlipaySuccessPageWhenHuabeiWasUsed() {
+        assertTrue(PaymentPageDetector.isPaymentSuccessPage(Arrays.asList("付款成功 ￥32.50", "付款方式", "花呗", "返回商家")));
+    }
+
+    @Test
+    public void rejectsWechatCheckoutEvenWithSuccessTextAndDoneAction() {
+        assertFalse(
+            PaymentPageDetector.isPaymentSuccessPage(Arrays.asList("支付成功", "¥32.50", "完成", "确认支付 ¥32.50"))
+        );
+    }
+
+    @Test
+    public void rejectsHuabeiPageWithSuccessMentionInHelpText() {
+        assertFalse(PaymentPageDetector.isPaymentSuccessPage(Arrays.asList("花呗", "支付成功后会计入账单", "¥32.50", "完成")));
+    }
+
+    @Test
+    public void requiresWechatAndAlipayToUsePaymentResultDetection() {
+        assertFalse(PaymentPageDetector.supportsRememberedPages("com.tencent.mm"));
+        assertFalse(PaymentPageDetector.supportsRememberedPages("com.eg.android.AlipayGphone"));
+        assertTrue(PaymentPageDetector.supportsRememberedPages("com.sankuai.meituan"));
+    }
+
+    @Test
     public void rejectsPageWithoutDoneAction() {
         assertFalse(PaymentPageDetector.isPaymentSuccessPage(Arrays.asList("支付成功", "¥18.60")));
     }
