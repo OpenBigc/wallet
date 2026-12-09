@@ -76,6 +76,24 @@ public class WalletDatabaseInstrumentedTest {
         data.save(account,stale,"mutate",true);
         assertFalse(records(data.load(account),"transactions").containsKey("kept"));
     }
+    @Test public void editingBillPreservesItsOriginalBookingTime() throws Exception {
+        Context context = ApplicationProvider.getApplicationContext();
+        WalletRepository repository = WalletRepository.forAccount(context, account);
+        JSONObject base = data.load(account);
+        base.getJSONArray("transactions").put(tx("legacy"));
+        base.getJSONArray("transactions").put(tx("dated").put("createdAt", "2026-09-04T01:00:00Z"));
+        data.save(account, base, "mutate");
+
+        JSONObject legacy = repository.upsertTransaction(tx("legacy").put("amount", 20));
+        assertFalse(records(legacy, "transactions").get("legacy").has("createdAt"));
+
+        JSONObject edited = repository.upsertTransaction(tx("dated").put("createdAt", "2026-09-04T02:00:00Z"));
+        assertEquals("2026-09-04T01:00:00Z", records(edited, "transactions").get("dated").getString("createdAt"));
+
+        JSONObject created = repository.upsertTransaction(tx("new"));
+        assertTrue(records(created, "transactions").get("new").has("createdAt"));
+    }
+
     @Test public void capturedRepositoryRemainsBoundAcrossAccountSwitch() throws Exception{
         Context context=ApplicationProvider.getApplicationContext();
         data.activate(account);WalletRepository captured=WalletRepository.getInstance(context);

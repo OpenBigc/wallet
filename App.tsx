@@ -787,7 +787,11 @@ const App: React.FC = () => {
       return;
     }
 
-    setTransactions((previous) => [newTransaction, ...previous.filter(transaction => transaction.id !== id)]);
+    setTransactions((previous) => {
+      const existing = previous.find(transaction => transaction.id === id);
+      const transaction = existing ? { ...newTransaction, createdAt: existing.createdAt } : newTransaction;
+      return [transaction, ...previous.filter(item => item.id !== id)];
+    });
   };
 
   const handleUpdateTransaction = async (id: string, data: Partial<Transaction>) => {
@@ -799,6 +803,7 @@ const App: React.FC = () => {
     const updatedTransaction: Transaction = {
       ...originalTransaction,
       ...data,
+      createdAt: originalTransaction.createdAt,
       updatedAt: new Date().toISOString(),
     };
 
@@ -1018,7 +1023,7 @@ const App: React.FC = () => {
   const syncAssetQuotesForSnapshot = useCallback(
     async (baseSnapshot: WalletSnapshot, force = false) => {
       const { appSettings, assetHoldings, assetTradeRecords, transactions } = baseSnapshot;
-      const needsUsdCashRate = calculateCashBalance(transactions, assetTradeRecords, appSettings.cashOpeningBalance).USD !== 0;
+      const needsUsdCashRate = Boolean(calculateCashBalance(transactions, assetTradeRecords, appSettings.cashBalanceSetting)?.USD);
       if ((!assetHoldings.length && !needsUsdCashRate) || syncingAssetsRef.current) {
         return;
       }
@@ -1381,6 +1386,10 @@ const App: React.FC = () => {
     }
   };
 
+  const handleSetCashBalance = (amount: number) => handleUpdateAppSettings({
+    ...appSettings,
+    cashBalanceSetting: { amount, setAt: new Date().toISOString() },
+  });
 
   const handleTestFundQuoteSource = async (
     source: FundQuoteSourceOption,
@@ -1415,7 +1424,8 @@ const App: React.FC = () => {
             assetRecurringPlans={assetRecurringPlans}
             assetPerformanceHistory={assetPerformanceHistory}
             assetTradeRecords={assetTradeRecords}
-            cashOpeningBalance={appSettings.cashOpeningBalance}
+            cashBalanceSetting={appSettings.cashBalanceSetting}
+            onSetCashBalance={handleSetCashBalance}
             onAddAssetHolding={handleAddAssetHolding}
             onUpdateAssetHolding={handleUpdateAssetHolding}
             onDeleteAssetHolding={handleDeleteAssetHolding}

@@ -36,7 +36,7 @@ import {
   parseUsdCnyRateResponse,
 } from './assetEngine';
 import { normalizeCategoryState } from './categoryState';
-import { normalizeCashOpeningBalance } from './cashBalance';
+import { normalizeCashBalanceSetting } from './cashBalance';
 
 const STORAGE_KEYS = {
   transactions: 'smartwallet_transactions',
@@ -297,6 +297,9 @@ const normalizeAssetTradeRecords = (assetTradeRecords?: AssetTradeRecord[] | nul
         .map((record) => {
           const shares = typeof record.shares === 'number' && Number.isFinite(record.shares) ? Math.max(0, record.shares) : 0;
           const amount = typeof record.amount === 'number' && Number.isFinite(record.amount) ? Math.max(0, record.amount) : 0;
+          const createdAt = typeof record.createdAt === 'string' ? record.createdAt : '';
+          const occurredAt = typeof record.occurredAt === 'string' && record.occurredAt
+            ? record.occurredAt : createdAt || '1970-01-01';
           return {
             id: typeof record.id === 'string' && record.id ? record.id : `${record.holdingId}-${Date.now()}`,
             holdingId: record.holdingId,
@@ -323,10 +326,8 @@ const normalizeAssetTradeRecords = (assetTradeRecords?: AssetTradeRecord[] | nul
                 : shares > 0
                   ? amount / shares
                   : 0,
-            occurredAt:
-              typeof record.occurredAt === 'string' && record.occurredAt ? record.occurredAt : new Date().toISOString(),
-            createdAt:
-              typeof record.createdAt === 'string' && record.createdAt ? record.createdAt : new Date().toISOString(),
+            occurredAt,
+            createdAt: createdAt || occurredAt,
             settledAt:
               typeof record.settledAt === 'string' && record.settledAt ? record.settledAt : undefined,
             priceSource:
@@ -362,9 +363,9 @@ const normalizeAutoBookkeepingSettings = (
 const normalizeAppSettings = (appSettings?: Partial<AppSettings> | Record<string, unknown> | null): AppSettings => {
   const months = appSettings?.expenseAverageMonths;
   const fundQuoteSource = appSettings?.fundQuoteSource;
-  const cashOpeningBalance = normalizeCashOpeningBalance(appSettings?.cashOpeningBalance);
+  const cashBalanceSetting = normalizeCashBalanceSetting(appSettings?.cashBalanceSetting);
   return {
-    ...(cashOpeningBalance ? { cashOpeningBalance } : {}),
+    ...(cashBalanceSetting ? { cashBalanceSetting } : {}),
     expenseAverageMonths:
       typeof months === 'number' && Number.isInteger(months) ? Math.min(12, Math.max(1, months)) : 1,
     fundQuoteSource:

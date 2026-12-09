@@ -242,13 +242,12 @@ export interface AutoBookkeepingSettings {
 export interface AppSettings {
   expenseAverageMonths: number;
   fundQuoteSource: FundQuoteSource;
-  cashOpeningBalance?: CashOpeningBalance;
+  cashBalanceSetting?: CashBalanceSetting;
 }
 
-export interface CashOpeningBalance {
-  date: string;
-  CNY: number;
-  USD: number;
+export interface CashBalanceSetting {
+  amount: number;
+  setAt: string;
 }
 
 export interface WalletSnapshot {

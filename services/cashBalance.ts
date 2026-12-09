@@ -1,20 +1,15 @@
-import { AssetCurrency, AssetTradeRecord, CashOpeningBalance, Transaction } from '../types';
-import { getAssetCurrency, toLocalDateKey } from './assetEngine';
+import { AssetCurrency, AssetTradeRecord, CashBalanceSetting, Transaction } from '../types';
+import { getAssetCurrency } from './assetEngine';
 
-const dateKey = (value: string) => {
-  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? '' : toLocalDateKey(date);
-};
+const timestamp = (value: unknown) =>
+  typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) ? Date.parse(value) : Number.NaN;
 
-export const normalizeCashOpeningBalance = (value: unknown): CashOpeningBalance | undefined => {
+export const normalizeCashBalanceSetting = (value: unknown): CashBalanceSetting | undefined => {
   if (!value || typeof value !== 'object') return undefined;
-  const { date, CNY, USD } = value as Partial<CashOpeningBalance>;
-  if (typeof date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(date) ||
-      typeof CNY !== 'number' || !Number.isFinite(CNY) || typeof USD !== 'number' || !Number.isFinite(USD)) return undefined;
-  const parsed = new Date(`${date}T00:00:00Z`);
-  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) return undefined;
-  return { date, CNY, USD };
+  const { amount, setAt } = value as Partial<CashBalanceSetting>;
+  const time = timestamp(setAt);
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || !Number.isFinite(time)) return undefined;
+  return { amount, setAt: new Date(time).toISOString() };
 };
 
 export const assetTradeBillType = (trade: AssetTradeRecord) => trade.tradeType === 'sell' ? 'income' : 'expense';
@@ -29,13 +24,15 @@ const hasSettledAmount = (trade: AssetTradeRecord) => {
 export const calculateCashBalance = (
   transactions: Transaction[],
   assetTradeRecords: AssetTradeRecord[],
-  openingBalance?: CashOpeningBalance,
-): Record<AssetCurrency, number> => {
-  const balance = { CNY: openingBalance?.CNY ?? 0, USD: openingBalance?.USD ?? 0 };
-  const includesDate = (date: string) => !openingBalance || dateKey(date) >= openingBalance.date;
+  setting?: CashBalanceSetting,
+): Record<AssetCurrency, number> | null => {
+  if (!setting) return null;
+
+  const balance = { CNY: setting.amount, USD: 0 };
+  const cutoff = timestamp(setting.setAt);
   const trades = new Map(assetTradeRecords.map(trade => [trade.id, trade]));
   for (const trade of trades.values()) {
-    if (!trade.cashVoided && hasSettledAmount(trade) && includesDate(trade.settledAt || trade.occurredAt)) {
+    if (!trade.cashVoided && hasSettledAmount(trade) && timestamp(trade.settledAt || trade.createdAt) > cutoff) {
       const amount = getAssetTradeCashAmount(trade);
       balance[getAssetCurrency(trade)] += assetTradeBillType(trade) === 'income' ? amount : -amount;
     }
@@ -43,7 +40,7 @@ export const calculateCashBalance = (
 
   const bills = new Map(transactions.map(transaction => [transaction.id, transaction]));
   for (const bill of bills.values()) {
-    if (!includesDate(bill.date) || !Number.isFinite(bill.amount)) continue;
+    if (!(timestamp(bill.createdAt) > cutoff) || !Number.isFinite(bill.amount)) continue;
     const trade = trades.get(bill.assetTradeId ?? bill.id);
     // The trade supplies the cash flow once it has a settled amount.
     if (trade && (trade.cashVoided || hasSettledAmount(trade)) &&

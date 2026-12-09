@@ -64,7 +64,10 @@ public class WalletRepository {
         synchronized (lock) {
             JSONObject store = readStoreLocked();
             JSONArray transactions = store.optJSONArray("transactions");
-            safePut(store, "transactions", upsertById(transactions, normalizeTransaction(transaction), true));
+            JSONObject record = normalizeTransaction(transaction);
+            JSONObject existing = findById(transactions, record.optString("id"));
+            if (existing != null) safePut(record, "createdAt", existing.opt("createdAt"));
+            safePut(store, "transactions", upsertById(transactions, record, true));
             writeStoreLocked(store);
             return cloneObject(store);
         }

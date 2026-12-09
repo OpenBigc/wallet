@@ -23,7 +23,7 @@ import {
   AssetRecurringPlan,
   AssetTradeRecord,
   AssetType,
-  CashOpeningBalance,
+  CashBalanceSetting,
   Transaction,
 } from '../types';
 import {
@@ -54,7 +54,8 @@ interface AnalysisProps {
   assetRecurringPlans: AssetRecurringPlan[];
   assetPerformanceHistory: AssetPerformanceSnapshot[];
   assetTradeRecords: AssetTradeRecord[];
-  cashOpeningBalance?: CashOpeningBalance;
+  cashBalanceSetting?: CashBalanceSetting;
+  onSetCashBalance: (amount: number) => Promise<void>;
   onAddAssetHolding: (holding: Omit<AssetHolding, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void> | void;
   onUpdateAssetHolding: (
     id: string,
@@ -160,7 +161,8 @@ const Analysis: React.FC<AnalysisProps> = ({
   assetRecurringPlans,
   assetPerformanceHistory,
   assetTradeRecords,
-  cashOpeningBalance,
+  cashBalanceSetting,
+  onSetCashBalance,
   onAddAssetHolding,
   onUpdateAssetHolding,
   onDeleteAssetHolding,
@@ -182,6 +184,7 @@ const Analysis: React.FC<AnalysisProps> = ({
   const [editingId, setEditingId] = useState('');
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [isTradeRecordsOpen, setIsTradeRecordsOpen] = useState(false);
+  const [isCashBalanceOpen, setIsCashBalanceOpen] = useState(false);
   const [isRecurringManagerOpen, setIsRecurringManagerOpen] = useState(false);
   const [isAnalyzingImage, setIsAnalyzingImage] = useState(false);
   const [screenshotResult, setScreenshotResult] = useState('');
@@ -201,16 +204,16 @@ const Analysis: React.FC<AnalysisProps> = ({
   const cnyPositions = useMemo(() => convertAssetPositionsToCny(positions, usdCnyRate), [positions, usdCnyRate]);
   const summary = useMemo(() => buildAssetSummary(cnyPositions), [cnyPositions]);
   const cash = useMemo(
-    () => calculateCashBalance(transactions, assetTradeRecords, cashOpeningBalance),
-    [transactions, assetTradeRecords, cashOpeningBalance],
+    () => calculateCashBalance(transactions, assetTradeRecords, cashBalanceSetting),
+    [transactions, assetTradeRecords, cashBalanceSetting],
   );
-  const cashValue = cash.CNY + cash.USD * usdCnyRate;
-  const totalAssets = summary.totalMarketValue + cashValue;
+  const cashValue = cash ? cash.CNY + cash.USD * usdCnyRate : null;
+  const totalAssets = summary.totalMarketValue + (cashValue ?? 0);
   const freedom = useMemo(
     () => calculateWealthFreedom(totalAssets, transactions, expenseAverageMonths),
     [totalAssets, transactions, expenseAverageMonths],
   );
-  const needsExchangeRate = cash.USD !== 0 || positions.some((position) => getAssetCurrency(position.holding) === 'USD');
+  const needsExchangeRate = Boolean(cash?.USD) || positions.some((position) => getAssetCurrency(position.holding) === 'USD');
   const positionConversionRate = (holding: AssetHolding) => getAssetCurrency(holding) === 'USD' ? usdCnyRate : 1;
   const formatPositionMoney = (amount: number, holding: AssetHolding) => {
     const rate = positionConversionRate(holding);
@@ -237,7 +240,7 @@ const Analysis: React.FC<AnalysisProps> = ({
   );
 
   useEffect(() => {
-    if (assetHoldings.length > 0 || cash.USD !== 0) {
+    if (assetHoldings.length > 0 || cash?.USD) {
       void onSyncAssetQuotes();
     }
   }, []);
@@ -515,10 +518,13 @@ const Analysis: React.FC<AnalysisProps> = ({
         />
       </div>
 
-      <div className="rounded-2xl border border-border bg-white p-4">
-        <p className="text-[13px] font-medium text-secondary">现金余额</p>
-        <p className="mt-1 break-all text-2xl font-bold tabular-nums text-primary">{formatAssetMoney(cashValue, 'CNY')}</p>
-      </div>
+      <button type="button" aria-haspopup="dialog" onClick={() => setIsCashBalanceOpen(true)}
+        className="block w-full rounded-2xl border border-border bg-white p-4 text-left">
+        <span className="block text-[13px] font-medium text-secondary">现金余额</span>
+        <span className="mt-1 block break-all text-2xl font-bold tabular-nums text-primary">
+          {cashValue === null ? '未设置' : formatAssetMoney(cashValue, 'CNY')}
+        </span>
+      </button>
 
       <div className="rounded-2xl border border-border bg-surface p-5 space-y-4">
         <div className="flex items-center justify-between gap-3">
@@ -792,6 +798,11 @@ const Analysis: React.FC<AnalysisProps> = ({
         document.body,
       )}
 
+      {isCashBalanceOpen && createPortal(
+        <CashBalanceForm onSave={onSetCashBalance} onClose={() => setIsCashBalanceOpen(false)} />,
+        document.body,
+      )}
+
       {isTradeRecordsOpen && createPortal(
         <TradeRecordsPanel records={assetTradeRecords} onUpdateCash={onUpdateAssetTradeCash} onClose={() => setIsTradeRecordsOpen(false)} />,
         document.body,
@@ -812,6 +823,52 @@ const Analysis: React.FC<AnalysisProps> = ({
   );
 };
 
+
+const CashBalanceForm = ({ onSave, onClose }: {
+  onSave: AnalysisProps['onSetCashBalance'];
+  onClose: () => void;
+}) => {
+  const [value, setValue] = useState('');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (saving) return;
+    const amount = readOptionalAmount(value);
+    if (amount === null || !Number.isFinite(amount)) {
+      setError('请输入有效金额');
+      return;
+    }
+
+    setSaving(true);
+    setError('');
+    try {
+      await onSave(amount);
+      onClose();
+    } catch {
+      setError('保存失败');
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[100] flex items-end justify-center bg-black/30">
+      <form role="dialog" aria-modal="true" aria-label="设置现金余额" onSubmit={submit}
+        className="w-full max-w-2xl space-y-4 rounded-t-3xl bg-white p-6">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-primary">设置现金余额</h2>
+          <button type="button" aria-label="关闭" disabled={saving} onClick={onClose} className="p-2 text-secondary">
+            <X className="h-5 w-5" />
+          </button>
+        </div>
+        <Field label="人民币" value={value} onChange={setValue} inputMode="decimal" />
+        {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+        <button type="submit" disabled={saving} className="h-11 w-full rounded-xl bg-primary text-white">保存</button>
+      </form>
+    </div>
+  );
+};
 
 const SummaryCard = ({ label, value, subValue, tone }: { label: string; value: string; subValue?: string; tone?: 'positive' | 'negative' }) => (
   <div className="flex h-28 min-w-0 flex-col justify-between rounded-2xl border border-border bg-white p-4">
