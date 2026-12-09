@@ -42,9 +42,8 @@ import {
   getLastCompletedWeekEnd,
   mergeAssetHoldingDistribution,
   normalizeAssetCode,
-  toLocalDateKey,
 } from '../services/assetEngine';
-import { calculateCashBalance, getAssetTradeCashAmount, normalizeCashOpeningBalance } from '../services/cashBalance';
+import { calculateCashBalance, getAssetTradeCashAmount } from '../services/cashBalance';
 import { calculateWealthFreedom } from '../services/wealthFreedom';
 
 interface AnalysisProps {
@@ -56,7 +55,6 @@ interface AnalysisProps {
   assetPerformanceHistory: AssetPerformanceSnapshot[];
   assetTradeRecords: AssetTradeRecord[];
   cashOpeningBalance?: CashOpeningBalance;
-  onSaveCashOpeningBalance: (balance?: CashOpeningBalance) => Promise<void>;
   onAddAssetHolding: (holding: Omit<AssetHolding, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void> | void;
   onUpdateAssetHolding: (
     id: string,
@@ -163,7 +161,6 @@ const Analysis: React.FC<AnalysisProps> = ({
   assetPerformanceHistory,
   assetTradeRecords,
   cashOpeningBalance,
-  onSaveCashOpeningBalance,
   onAddAssetHolding,
   onUpdateAssetHolding,
   onDeleteAssetHolding,
@@ -185,7 +182,6 @@ const Analysis: React.FC<AnalysisProps> = ({
   const [editingId, setEditingId] = useState('');
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [isTradeRecordsOpen, setIsTradeRecordsOpen] = useState(false);
-  const [isCashOpeningOpen, setIsCashOpeningOpen] = useState(false);
   const [isRecurringManagerOpen, setIsRecurringManagerOpen] = useState(false);
   const [isAnalyzingImage, setIsAnalyzingImage] = useState(false);
   const [screenshotResult, setScreenshotResult] = useState('');
@@ -519,15 +515,9 @@ const Analysis: React.FC<AnalysisProps> = ({
         />
       </div>
 
-      <div className="flex items-center justify-between gap-4 rounded-2xl border border-border bg-white p-4">
-        <div className="min-w-0">
-          <p className="text-[13px] font-medium text-secondary">现金余额</p>
-          <p className="mt-1 break-all text-2xl font-bold tabular-nums text-primary">{formatAssetMoney(cashValue, 'CNY')}</p>
-          {cash.USD !== 0 && <p className="mt-1 text-xs tabular-nums text-secondary">{formatAssetMoney(cash.CNY, 'CNY')} · {formatAssetMoney(cash.USD, 'USD')}</p>}
-        </div>
-        <button type="button" onClick={() => setIsCashOpeningOpen(true)} className="shrink-0 rounded-xl border border-border px-3 py-2 text-sm font-semibold text-primary">
-          期初余额
-        </button>
+      <div className="rounded-2xl border border-border bg-white p-4">
+        <p className="text-[13px] font-medium text-secondary">现金余额</p>
+        <p className="mt-1 break-all text-2xl font-bold tabular-nums text-primary">{formatAssetMoney(cashValue, 'CNY')}</p>
       </div>
 
       <div className="rounded-2xl border border-border bg-surface p-5 space-y-4">
@@ -646,10 +636,6 @@ const Analysis: React.FC<AnalysisProps> = ({
             </div>
           </div>
         </div>, document.body
-      )}
-      {isCashOpeningOpen && createPortal(
-        <CashOpeningForm value={cashOpeningBalance} onSave={onSaveCashOpeningBalance} onClose={() => setIsCashOpeningOpen(false)} />,
-        document.body,
       )}
       {isFormOpen && createPortal(
         <div className="fixed inset-0 bg-black/30 flex items-end justify-center" style={{ zIndex: 100 }} onClick={event => { if (event.target === event.currentTarget) requestClose(); }}>
@@ -826,62 +812,6 @@ const Analysis: React.FC<AnalysisProps> = ({
   );
 };
 
-const CashOpeningForm = ({ value, onSave, onClose }: {
-  value?: CashOpeningBalance;
-  onSave: AnalysisProps['onSaveCashOpeningBalance'];
-  onClose: () => void;
-}) => {
-  const today = toLocalDateKey(new Date());
-  const [date, setDate] = useState(value?.date ?? today);
-  const [cny, setCny] = useState(value ? String(value.CNY) : '');
-  const [usd, setUsd] = useState(value ? String(value.USD) : '');
-  const [error, setError] = useState('');
-  const [saving, setSaving] = useState(false);
-  const submit = async (clear = false) => {
-    if (saving) return;
-    if (!clear && !cny.trim() && !usd.trim()) {
-      setError('请输入期初余额');
-      return;
-    }
-    const balance = normalizeCashOpeningBalance({ date, CNY: Number(cny), USD: Number(usd) });
-    if (!clear && (!balance || date > today)) {
-      setError('请检查起算日和金额');
-      return;
-    }
-    setSaving(true);
-    try {
-      await onSave(clear ? undefined : balance);
-      onClose();
-    } catch {
-      setError('保存失败');
-      setSaving(false);
-    }
-  };
-
-  return (
-    <div className="fixed inset-0 z-[100] flex items-end justify-center bg-black/30">
-      <form role="dialog" aria-modal="true" aria-label="期初余额" onSubmit={(event) => { event.preventDefault(); void submit(); }}
-        className="w-full max-w-2xl space-y-4 rounded-t-3xl bg-white p-6">
-        <div className="flex items-center justify-between">
-          <h2 className="text-lg font-semibold text-primary">期初余额</h2>
-          <button type="button" aria-label="关闭" disabled={saving} onClick={onClose} className="p-2 text-secondary"><X className="h-5 w-5" /></button>
-        </div>
-        <label className="block">
-          <span className="mb-2 block text-xs text-secondary">起算日</span>
-          <input type="date" value={date} max={today} required onChange={(event) => setDate(event.target.value)} className="h-12 w-full rounded-xl border border-border px-4 text-primary" />
-        </label>
-        <p className="text-xs text-secondary">填写起算日开始时的余额。当日起的账单和成交另行计入。</p>
-        <Field label="人民币" value={cny} onChange={setCny} inputMode="decimal" />
-        <Field label="美元" value={usd} onChange={setUsd} inputMode="decimal" />
-        {error && <p role="alert" className="text-xs text-danger">{error}</p>}
-        <div className="flex gap-3">
-          {value && <button type="button" disabled={saving} onClick={() => void submit(true)} className="h-11 rounded-xl border border-border px-4">清除</button>}
-          <button type="submit" disabled={saving} className="h-11 flex-1 rounded-xl bg-primary text-white">保存</button>
-        </div>
-      </form>
-    </div>
-  );
-};
 
 const SummaryCard = ({ label, value, subValue, tone }: { label: string; value: string; subValue?: string; tone?: 'positive' | 'negative' }) => (
   <div className="flex h-28 min-w-0 flex-col justify-between rounded-2xl border border-border bg-white p-4">

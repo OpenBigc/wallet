@@ -13,7 +13,6 @@ import {
   AssetRecurringPlan,
   AssetTradeRecord,
   AutoBookkeepingSettings,
-  CashOpeningBalance,
   CaptureAttemptLog,
   Category,
   FundQuoteSourceOption,
@@ -1382,16 +1381,6 @@ const App: React.FC = () => {
     }
   };
 
-  const handleSaveCashOpeningBalance = async (cashOpeningBalance?: CashOpeningBalance) => {
-    const nextSnapshot = normalizeSnapshot({ ...buildCurrentSnapshot(), appSettings: { ...appSettings, cashOpeningBalance } });
-    const savedSnapshot = runningInAndroid ? await saveNativeSnapshot(nextSnapshot) : nextSnapshot;
-    if (runningInAndroid) applySnapshot(savedSnapshot);
-    else setAppSettings(savedSnapshot.appSettings);
-    const usd = calculateCashBalance(savedSnapshot.transactions, savedSnapshot.assetTradeRecords, cashOpeningBalance).USD;
-    if (usd !== 0 && !getUsdCnyRate(savedSnapshot.assetQuoteCache)) {
-      void syncAssetQuotesForSnapshot(savedSnapshot);
-    }
-  };
 
   const handleTestFundQuoteSource = async (
     source: FundQuoteSourceOption,
@@ -1427,7 +1416,6 @@ const App: React.FC = () => {
             assetPerformanceHistory={assetPerformanceHistory}
             assetTradeRecords={assetTradeRecords}
             cashOpeningBalance={appSettings.cashOpeningBalance}
-            onSaveCashOpeningBalance={handleSaveCashOpeningBalance}
             onAddAssetHolding={handleAddAssetHolding}
             onUpdateAssetHolding={handleUpdateAssetHolding}
             onDeleteAssetHolding={handleDeleteAssetHolding}
