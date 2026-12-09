@@ -14,6 +14,12 @@
 - `JAVA_HOME=E:\Java\jdk-21`
 - 把 `E:\Java\jdk-21\bin` 放到 `PATH` 前面
 
+## Git 提交与持续交付
+
+- 每次完成授权的代码改动并通过相关检查后，提交 Git 并推送远端。只提交本次涉及的改动，保留工作区其他修改。
+- 推送到 `main` 时，GitHub Actions 在客户端和服务端检查通过后自动构建与发布 Android Debug 更新。
+- 服务端生产部署沿用服务端部署流程。Android 手动发布用于排障和补发。
+
 ## 安装发布记忆
 
 - 只要本项目代码有改动，并且变更会影响 Android 实际运行结果，就默认重新打包并安装到我的手机上。
@@ -31,8 +37,8 @@
 - 完整可复用流程见 `docs/Android更新分发.md`，发布前按文档查询服务器最新版本并完成相应检查。
 
 - 应用启动时向现有云服务器检查更新，设置页保留手动检查入口。
-- 对用户分发新版本时，使用 `scripts\publish-android-update.ps1` 构建并发布 Debug APK，不再逐个发送安装包。
-- 发布前递增 `android\app\build.gradle` 的 `versionCode` 并更新 `versionName`，不得覆盖已发布的版本号。
+- Android 更新由 GitHub Actions 分发。手动补发使用 `scripts\publish-android-update.ps1`。
+- 自动发布根据线上版本递增 `versionCode` 和 `versionName`。手动发布前修改 `android\app\build.gradle` 中的本地默认版本。
 - 更新服务地址：`https://wallet.kaida.sbs/api/v1/app-updates/android`。
 - 服务端版本清单与安装包保存在仓库外 `/var/lib/wallet/releases`，沿用本机固定 Debug 签名。
 - 更新下载后只校验大小和 SHA-256，签名兼容性由 Android 系统安装程序判断。

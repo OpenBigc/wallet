@@ -1,1 +1,1 @@
-server/deploy/publish-update.sh text eol=lf
+server/deploy/*.sh text eol=lf

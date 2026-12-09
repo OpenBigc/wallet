@@ -1,5 +1,9 @@
 apply plugin: 'com.android.application'
 
+def ciVersionCode = providers.environmentVariable("WALLET_ANDROID_VERSION_CODE").orNull
+def ciVersionName = providers.environmentVariable("WALLET_ANDROID_VERSION_NAME").orNull
+def ciDebugKeystore = providers.environmentVariable("WALLET_ANDROID_DEBUG_KEYSTORE").orNull
+
 android {
     namespace "com.smartwallet.app"
     compileSdk rootProject.ext.compileSdkVersion
@@ -7,14 +11,17 @@ android {
         applicationId "com.smartwallet.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 23
-        versionName "2.4.9-debug"
+        versionCode (ciVersionCode == null ? 23 : ciVersionCode.toInteger())
+        versionName (ciVersionName ?: "2.4.9-debug")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
              // Default: https://android.googlesource.com/platform/frameworks/base/+/282e181b58cf72b6ca770dc7ca5f91f135444502/tools/aapt/AaptAssets.cpp#61
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
+    }
+    if (ciDebugKeystore != null) {
+        signingConfigs.debug.storeFile = file(ciDebugKeystore)
     }
     buildTypes {
         debug {

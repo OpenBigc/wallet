@@ -2,6 +2,10 @@
 set -euo pipefail
 test "$(id -u)" = 0
 if [ "$#" != 3 ]; then echo '用法：publish-update.sh 安装包 版本号 版本名' >&2; exit 1; fi
+umask 022
+mkdir -p /var/lib/wallet/releases
+exec 9>/var/lib/wallet/releases/.publish.lock
+flock -x 9
 export PATH="/opt/node24/bin:$PATH"
 node --input-type=module - "$1" "$2" "$3" <<'NODE'
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';

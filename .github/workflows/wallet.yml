@@ -1,0 +1,187 @@
+name: Wallet CI/CD
+
+on:
+  push:
+    paths-ignore:
+      - '**/*.md'
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 发布 Android 更新
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+jobs:
+  client:
+    name: 客户端检查
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
+      - run: |
+          ./node_modules/.bin/tsc --noEmit
+          npm test
+      - run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-35' 'build-tools;35.0.0'
+          npm run android:sync
+          cd android
+          bash ./gradlew --no-daemon testDebugUnitTest
+
+  server:
+    name: 服务端检查
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: wallet_ci_admin
+        ports:
+          - 5432/tcp
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: server/package-lock.json
+      - name: 创建隔离测试库
+        env:
+          POSTGRES_CONTAINER: ${{ job.services.postgres.id }}
+        run: |
+          docker exec -i "$POSTGRES_CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 <<'SQL'
+          CREATE ROLE wallet_test LOGIN PASSWORD 'wallet_ci_password' NOSUPERUSER NOBYPASSRLS;
+          CREATE DATABASE wallet_test OWNER wallet_test;
+          SQL
+      - name: 构建并运行集成测试
+        working-directory: server
+        env:
+          DATABASE_URL: postgresql://wallet_test:wallet_ci_password@127.0.0.1:${{ job.services.postgres.ports['5432'] }}/wallet_test
+        run: |
+          npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
+          npm run build
+          npm test
+
+  android-release:
+    name: 发布 Android Debug
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish == true)
+    needs: [client, server]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment:
+      name: android-production
+      url: https://wallet.kaida.sbs/api/v1/app-updates/android
+    concurrency:
+      group: wallet-android-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+      - name: 检查主分支最新提交
+        id: tip
+        run: |
+          tip=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ "$tip" == "$GITHUB_SHA" ]]; then
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          else
+            echo '主分支已有更新，等待其发布。'
+          fi
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        if: steps.tip.outputs.ready == 'true'
+        with:
+          node-version: '24'
+          cache: npm
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        if: steps.tip.outputs.ready == 'true'
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - name: 准备构建
+        if: steps.tip.outputs.ready == 'true'
+        run: |
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-35' 'build-tools;35.0.0'
+          npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
+          npm run android:sync
+      - name: 分配版本号
+        if: steps.tip.outputs.ready == 'true'
+        id: version
+        run: node scripts/ci/android-release.mjs next
+      - name: 构建并核对签名
+        if: steps.tip.outputs.ready == 'true'
+        id: apk
+        env:
+          ANDROID_DEBUG_KEYSTORE_B64: ${{ secrets.ANDROID_DEBUG_KEYSTORE_B64 }}
+          WALLET_ANDROID_VERSION_CODE: ${{ steps.version.outputs.code }}
+          WALLET_ANDROID_VERSION_NAME: ${{ steps.version.outputs.name }}
+        run: |
+          umask 077
+          key_file=$(mktemp "$RUNNER_TEMP/wallet-signing.XXXXXXXX")
+          trap 'rm -f -- "$key_file"' EXIT
+          printf '%s' "$ANDROID_DEBUG_KEYSTORE_B64" | base64 --decode > "$key_file"
+          unset ANDROID_DEBUG_KEYSTORE_B64
+          export WALLET_ANDROID_DEBUG_KEYSTORE="$key_file"
+          (cd android && bash ./gradlew --no-daemon assembleDebug)
+          apk=android/app/build/outputs/apk/debug/app-debug.apk
+          tools="$ANDROID_HOME/build-tools/35.0.0"
+          certificate=$("$tools/apksigner" verify --print-certs "$apk")
+          grep -Fxq 'Signer #1 certificate SHA-256 digest: 792ecb9983686fe090a71f7c4132dece5f9fd9e8838e0c9a7bae8d5bb5dbd2ea' <<< "$certificate"
+          metadata=$("$tools/aapt" dump badging "$apk")
+          grep -Fq "package: name='com.smartwallet.app' versionCode='$WALLET_ANDROID_VERSION_CODE' versionName='$WALLET_ANDROID_VERSION_NAME'" <<< "$metadata"
+          grep -Fxq 'application-debuggable' <<< "$metadata"
+          echo "sha=$(sha256sum "$apk" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "size=$(stat -c %s "$apk")" >> "$GITHUB_OUTPUT"
+      - name: 发布并校验公网安装包
+        if: steps.tip.outputs.ready == 'true'
+        env:
+          ANDROID_RELEASE_KEY_B64: ${{ secrets.ANDROID_RELEASE_KEY_B64 }}
+          ANDROID_RELEASE_HOST: ${{ vars.ANDROID_RELEASE_HOST }}
+          ANDROID_RELEASE_HOST_KEY: ${{ vars.ANDROID_RELEASE_HOST_KEY }}
+          VERSION_CODE: ${{ steps.version.outputs.code }}
+          VERSION_NAME: ${{ steps.version.outputs.name }}
+          APK_SHA: ${{ steps.apk.outputs.sha }}
+          APK_SIZE: ${{ steps.apk.outputs.size }}
+        run: |
+          tip=$(git ls-remote --exit-code origin refs/heads/main | cut -f1)
+          if [[ "$tip" != "$GITHUB_SHA" ]]; then
+            echo '主分支已有更新，等待其发布。'
+            exit 0
+          fi
+          [[ "$ANDROID_RELEASE_HOST" =~ ^[A-Za-z0-9][A-Za-z0-9.-]*$ ]]
+          umask 077
+          ssh_dir=$(mktemp -d "$RUNNER_TEMP/wallet-ssh.XXXXXXXX")
+          trap 'rm -f -- "$ssh_dir/key" "$ssh_dir/known_hosts"; rmdir -- "$ssh_dir"' EXIT
+          printf '%s' "$ANDROID_RELEASE_KEY_B64" | base64 --decode > "$ssh_dir/key"
+          unset ANDROID_RELEASE_KEY_B64
+          printf '%s\n' "$ANDROID_RELEASE_HOST_KEY" > "$ssh_dir/known_hosts"
+          ssh -T -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$ssh_dir/known_hosts" \
+            -i "$ssh_dir/key" "wallet-android-ci@$ANDROID_RELEASE_HOST" \
+            "wallet-android-release $VERSION_CODE $VERSION_NAME $APK_SHA $APK_SIZE" \
+            < android/app/build/outputs/apk/debug/app-debug.apk
+          node scripts/ci/android-release.mjs verify "$VERSION_CODE" "$VERSION_NAME" "$APK_SHA" "$APK_SIZE"
+          printf '### 已发布 Android %s（%s）\n' "$VERSION_NAME" "$VERSION_CODE" >> "$GITHUB_STEP_SUMMARY"

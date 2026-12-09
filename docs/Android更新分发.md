@@ -25,7 +25,13 @@
 
 签名文件、数据库凭据、模型密钥、服务器主密钥和用户数据副本不得提交到 Git。
 
-## 每次发布
+## 自动发布
+
+推送到 `main` 后，GitHub Actions 运行 TypeScript、前端单测、Android 单测和服务端集成测试。检查通过后，工作流根据线上版本递增版本号，沿用固定 Debug 签名构建 APK，发布后再校验公网下载的大小和 SHA-256。只修改 Markdown 时不会触发发布。可在 Actions 中手动运行检查，启用「发布 Android 更新」时才会发布。
+
+工作流使用 `android-production` 环境，仅允许 `main`。固定签名和专用 SSH 私钥分别保存在环境密钥 `ANDROID_DEBUG_KEYSTORE_B64` 与 `ANDROID_RELEASE_KEY_B64`。环境变量 `ANDROID_RELEASE_HOST` 和 `ANDROID_RELEASE_HOST_KEY` 分别指定发布主机及其已核验的 OpenSSH 主机公钥记录。服务器通过 `server/deploy/install-android-ci.sh` 安装受限的 APK 接收命令。服务端业务代码继续按服务端部署文档上线。
+
+## 手动发布
 
 以下命令在 Windows PowerShell 中执行。
 
