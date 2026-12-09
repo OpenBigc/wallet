@@ -10,6 +10,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -100,8 +101,7 @@ public final class CaptureProcessingEngine {
             }
 
             CaptureAnalysisResult result = outcome.getResult();
-            JSONObject transaction = buildTransaction(result);
-            repository().upsertTransaction(transaction);
+            JSONObject transaction = repository().recordCapturedTransaction(buildTransaction(result, imagePath));
             repository().upsertCaptureLog(captureLogFactory.createCompletedLog(captureLog, outcome, transaction));
             repository().saveAutoBookkeepingSettings(statusUpdate("", System.currentTimeMillis()));
             if (repository().isActive()) {
@@ -191,11 +191,13 @@ public final class CaptureProcessingEngine {
         }
     }
 
-    private JSONObject buildTransaction(CaptureAnalysisResult result) {
+    private JSONObject buildTransaction(CaptureAnalysisResult result, String imagePath) {
         long now = System.currentTimeMillis();
         String transactionType = "income".equals(result.getTransactionType()) ? "income" : "expense";
         JSONObject transaction = new JSONObject();
-        safePut(transaction, "id", UUID.randomUUID().toString());
+        UUID id = imagePath == null || imagePath.isEmpty() ? UUID.randomUUID()
+            : UUID.nameUUIDFromBytes(("capture:" + imagePath).getBytes(StandardCharsets.UTF_8));
+        safePut(transaction, "id", id.toString());
         safePut(transaction, "amount", result.getAmount());
         safePut(transaction, "type", transactionType);
         safePut(

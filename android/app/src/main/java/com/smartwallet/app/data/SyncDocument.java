@@ -126,12 +126,14 @@ public final class SyncDocument {
             if(c.optString("kind").equals("assetTradeRecords")&&value!=null)traded.add(value.optString("holdingId"));
         }
         JSONArray baseChanges=new JSONArray(),tradeChanges=new JSONArray();
+        Set<String> newHoldings=new HashSet<>();
         for(int i=0;i<changes.length();i++) {
             JSONObject c=copy(changes.optJSONObject(i)),value=c.optJSONObject("value");
             if(c.optString("kind").equals("assetTradeRecords")) {tradeChanges.put(c);continue;}
             if(c.optString("kind").equals("assetHoldings")&&traded.contains(c.optString("id"))&&value!=null) {
                 JSONObject old=records(source,"assetHoldings").get(c.optString("id"));
                 if(old!=null){put(value,"shares",old.optDouble("shares"));put(value,"costAmount",old.optDouble("costAmount"));}
+                else newHoldings.add(c.optString("id"));
             }
             baseChanges.put(c);
         }
@@ -139,8 +141,12 @@ public final class SyncDocument {
         for(int i=0;i<tradeChanges.length();i++) {
             JSONObject c=tradeChanges.optJSONObject(i),t=c.optJSONObject("value");
             JSONObject old=records(result,"assetTradeRecords").get(c.optString("id"));
-            if(old!=null&&!old.optString("status","completed").equals("pending"))continue;
-            if(t!=null&&!t.optString("status","completed").equals("pending")) {
+            if(old!=null && t!=null && onlyCashFields(c.optJSONArray("fields"))) {
+                result=apply(result,new JSONArray().put(c),true);
+                continue;
+            }
+            if(old!=null&&(old.optBoolean("cashVoided")||!old.optString("status","completed").equals("pending")))continue;
+            if(t!=null&&!t.optString("status","completed").equals("pending")&&!newHoldings.contains(t.optString("holdingId"))) {
                 JSONObject h=records(result,"assetHoldings").get(t.optString("holdingId"));
                 if(h!=null) {
                     h=copy(h);double shares=h.optDouble("shares"),cost=h.optDouble("costAmount"),quantity=t.optDouble("shares");
@@ -155,5 +161,14 @@ public final class SyncDocument {
             result=apply(result,new JSONArray().put(c),false);
         }
         return result;
+    }
+
+    private static boolean onlyCashFields(JSONArray fields) {
+        if (fields == null || fields.length() == 0) return false;
+        for (int i = 0; i < fields.length(); i++) {
+            String field = fields.optString(i);
+            if (!field.equals("cashAmount") && !field.equals("cashVoided")) return false;
+        }
+        return true;
     }
 }

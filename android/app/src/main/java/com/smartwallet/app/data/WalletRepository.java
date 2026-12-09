@@ -70,6 +70,19 @@ public class WalletRepository {
         }
     }
 
+    public JSONObject recordCapturedTransaction(JSONObject transaction) {
+        synchronized (lock) {
+            JSONObject store = readStoreLocked();
+            JSONArray transactions = store.optJSONArray("transactions");
+            JSONObject existing = findById(transactions, transaction.optString("id"));
+            if (existing != null) return existing;
+            JSONObject record = normalizeTransaction(transaction);
+            safePut(store, "transactions", upsertById(transactions, record, true));
+            writeStoreLocked(store);
+            return record;
+        }
+    }
+
     public JSONObject deleteTransaction(String id) {
         synchronized (lock) {
             JSONObject store = readStoreLocked();
@@ -186,6 +199,26 @@ public class WalletRepository {
             }
             writeStoreLocked(store, true);
             return cloneObject(store);
+        }
+    }
+
+    public JSONObject updateAssetTradeCash(String id, Double cashAmount) {
+        synchronized (lock) {
+            JSONObject store = readStoreLocked();
+            JSONArray records = store.optJSONArray("assetTradeRecords");
+            JSONObject record = findById(records, id);
+            if (record == null) throw new IllegalArgumentException("交易记录已删除");
+            if (record.optBoolean("cashVoided")) return store;
+            if (cashAmount == null) {
+                safePut(record, "cashVoided", true);
+            } else {
+                if (!Double.isFinite(cashAmount) || cashAmount < 0) throw new IllegalArgumentException("请检查实际金额");
+                if ("pending".equals(record.optString("status"))) throw new IllegalArgumentException("交易待成交");
+                safePut(record, "cashAmount", cashAmount);
+            }
+            safePut(store, "assetTradeRecords", upsertById(records, record, false));
+            writeStoreLocked(store);
+            return store;
         }
     }
 

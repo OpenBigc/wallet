@@ -1,20 +1,23 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { X, Check, Calendar, Plus, ChevronLeft, Repeat, Pencil, Trash2, Calculator } from 'lucide-react';
-import { TransactionType, Category, RecurringFrequency, Transaction } from '../types';
+import { AssetTradeRecord, TransactionType, Category, RecurringFrequency, Transaction } from '../types';
 import { getIconComponent, COLORS } from '../constants';
 import { v4 as uuidv4 } from 'uuid';
 import CalculatorKeyboard from './CalculatorKeyboard';
+import { getAssetCurrency, toLocalDateKey } from '../services/assetEngine';
+import { assetTradeBillType, getAssetTradeCashAmount } from '../services/cashBalance';
 
 interface AddTransactionProps {
   isOpen: boolean;
   onClose: () => void;
-  onAdd: (data: any) => void;
-  onUpdate?: (id: string, data: any) => void;
+  onAdd: (data: Omit<Transaction, 'id'>, id: string) => Promise<void> | void;
+  onUpdate?: (id: string, data: Partial<Transaction>) => Promise<void> | void;
   onDelete?: (id: string) => void;
-  onAddRecurring?: (data: any) => void;
+  onAddRecurring?: (data: any) => Promise<void> | void;
   categories: Category[];
   onAddCategory: (category: Category) => void;
   editData?: Transaction | null;
+  assetTradeRecords: AssetTradeRecord[];
 }
 
 const AddTransaction: React.FC<AddTransactionProps> = ({
@@ -26,13 +29,17 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
   onAddRecurring,
   categories,
   onAddCategory,
-  editData
+  editData,
+  assetTradeRecords,
 }) => {
   const [type, setType] = useState<TransactionType>('expense');
   const [amount, setAmount] = useState('');
   const [categoryId, setCategoryId] = useState('');
-  const [date, setDate] = useState(new Date().toISOString().split('T')[0]);
+  const [date, setDate] = useState(() => toLocalDateKey(new Date()));
   const [note, setNote] = useState('');
+  const [assetTradeId, setAssetTradeId] = useState('');
+  const draftId = useRef('');
+  const saving = useRef(false);
   
   const [isRecurring, setIsRecurring] = useState(false);
   const [frequency, setFrequency] = useState<RecurringFrequency>('monthly');
@@ -50,12 +57,15 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
       setCategoryId(editData.categoryId);
       setDate(editData.date);
       setNote(editData.note || '');
+      setAssetTradeId(editData.assetTradeId ?? '');
       setIsRecurring(false);
       setShowCategoryError(false);
     } else if (isOpen) {
       setAmount('');
       setNote('');
-      setDate(new Date().toISOString().split('T')[0]);
+      setDate(toLocalDateKey(new Date()));
+      setAssetTradeId('');
+      draftId.current = uuidv4();
       setCategoryId('');
       setIsRecurring(false);
       setShowCategoryError(false);
@@ -64,9 +74,10 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
 
   if (!isOpen) return null;
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const availableTrades = assetTradeRecords.filter(trade => !trade.cashVoided && assetTradeBillType(trade) === type);
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!amount) return;
+    if (!amount || saving.current) return;
 
     if (!categoryId) {
       setShowCategoryError(true);
@@ -78,36 +89,22 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
     }
 
     const numAmount = parseFloat(amount);
-
-    if (editData && onUpdate) {
-      onUpdate(editData.id, {
-        amount: numAmount,
-        type,
-        categoryId,
-        date,
-        note
-      });
-    } else {
-      if (isRecurring && onAddRecurring) {
-          onAddRecurring({
-              amount: numAmount,
-              type,
-              categoryId,
-              note,
-              frequency,
-              startDate: date
-          });
+    const data = { amount: numAmount, type, categoryId, date, note, assetTradeId: assetTradeId || undefined };
+    saving.current = true;
+    try {
+      if (editData && onUpdate) {
+        await onUpdate(editData.id, data);
+      } else if (isRecurring && onAddRecurring) {
+        await onAddRecurring({ amount: numAmount, type, categoryId, note, frequency, startDate: date });
       } else {
-          onAdd({
-              amount: numAmount,
-              type,
-              categoryId,
-              date,
-              note
-          });
+        await onAdd(data, draftId.current);
       }
+      onClose();
+    } catch (error) {
+      alert(error instanceof Error ? error.message : '保存失败');
+    } finally {
+      saving.current = false;
     }
-    onClose();
   };
 
   const handleCreateCategory = () => {
@@ -146,7 +143,7 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
             <div className="flex bg-surface p-1 rounded-xl border border-border">
                <button
                   type="button"
-                  onClick={() => setType('expense')}
+                  onClick={() => { if (type !== 'expense') setAssetTradeId(''); setType('expense'); }}
                   className={`px-6 py-2 text-sm font-bold rounded-lg transition-all ${
                     type === 'expense' ? 'bg-primary text-white' : 'text-secondary hover:text-primary'
                   }`}
@@ -155,7 +152,7 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
                </button>
                <button
                   type="button"
-                  onClick={() => setType('income')}
+                  onClick={() => { if (type !== 'income') setAssetTradeId(''); setType('income'); }}
                   className={`px-6 py-2 text-sm font-bold rounded-lg transition-all ${
                     type === 'income' ? 'bg-primary text-white' : 'text-secondary hover:text-primary'
                   }`}
@@ -302,6 +299,21 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
                       />
                   </div>
                </div>
+
+               {!isRecurring && (availableTrades.length > 0 || assetTradeId) && (
+                 <label className="block">
+                   <span className="mb-2 block text-xs text-secondary">关联持仓交易</span>
+                   <select value={assetTradeId} onChange={(event) => setAssetTradeId(event.target.value)} className="h-12 w-full rounded-xl border border-border bg-surface px-4 text-sm">
+                     <option value="">无</option>
+                     {assetTradeId && !availableTrades.some(trade => trade.id === assetTradeId) && <option value={assetTradeId}>交易已移除</option>}
+                     {availableTrades.map(trade => (
+                       <option key={trade.id} value={trade.id}>
+                         {trade.name || trade.code} · {trade.occurredAt.slice(0, 10)} · {trade.status === 'pending' ? '待成交' : `${getAssetCurrency(trade) === 'USD' ? '$' : '¥'}${getAssetTradeCashAmount(trade).toFixed(2)}`}
+                       </option>
+                     ))}
+                   </select>
+                 </label>
+               )}
 
                {!editData && (
                  <div className="flex items-center justify-between bg-surface p-4 rounded-2xl border border-border">

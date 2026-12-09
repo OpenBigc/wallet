@@ -97,7 +97,7 @@ public class AssetQuoteClient {
         return quotes;
     }
 
-    public JSONArray syncWeekly(JSONArray holdings, String fundQuoteSource, String weekEnd) {
+    public JSONArray syncWeekly(JSONArray holdings, String fundQuoteSource, String weekEnd, boolean needsUsdCashRate) {
         JSONArray quotes = new JSONArray();
         if (weekEnd == null || !weekEnd.matches("\\d{4}-\\d{2}-\\d{2}")) {
             return quotes;
@@ -142,13 +142,15 @@ public class AssetQuoteClient {
             }
         }
 
-        JSONObject benchmark = fetchKlineWeeklyQuote("sh000001", "sh", "000001", startDate, weekEnd, previousWeekEnd);
-        if (benchmark != null) {
-            safePut(benchmark, "periodEnd", weekEnd);
-            quotes.put(benchmark);
+        if (holdings != null && holdings.length() > 0) {
+            JSONObject benchmark = fetchKlineWeeklyQuote("sh000001", "sh", "000001", startDate, weekEnd, previousWeekEnd);
+            if (benchmark != null) {
+                safePut(benchmark, "periodEnd", weekEnd);
+                quotes.put(benchmark);
+            }
         }
 
-        if (hasUsdHolding) {
+        if (needsUsdCashRate || hasUsdHolding) {
             JSONObject exchangeRate = fetchUsdCnyRateOn(weekEnd);
             if (exchangeRate == null) {
                 exchangeRate = fetchUsdCnyRate();

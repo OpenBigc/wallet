@@ -23,6 +23,7 @@ import {
   AssetRecurringPlan,
   AssetTradeRecord,
   AssetType,
+  CashOpeningBalance,
   Transaction,
 } from '../types';
 import {
@@ -41,7 +42,9 @@ import {
   getLastCompletedWeekEnd,
   mergeAssetHoldingDistribution,
   normalizeAssetCode,
+  toLocalDateKey,
 } from '../services/assetEngine';
+import { calculateCashBalance, getAssetTradeCashAmount, normalizeCashOpeningBalance } from '../services/cashBalance';
 import { calculateWealthFreedom } from '../services/wealthFreedom';
 
 interface AnalysisProps {
@@ -52,6 +55,8 @@ interface AnalysisProps {
   assetRecurringPlans: AssetRecurringPlan[];
   assetPerformanceHistory: AssetPerformanceSnapshot[];
   assetTradeRecords: AssetTradeRecord[];
+  cashOpeningBalance?: CashOpeningBalance;
+  onSaveCashOpeningBalance: (balance?: CashOpeningBalance) => Promise<void>;
   onAddAssetHolding: (holding: Omit<AssetHolding, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void> | void;
   onUpdateAssetHolding: (
     id: string,
@@ -60,6 +65,7 @@ interface AnalysisProps {
     recurringPlan?: Omit<AssetRecurringPlan, 'id' | 'createdAt' | 'updatedAt'> | null,
   ) => Promise<void> | void;
   onDeleteAssetHolding: (id: string) => Promise<void> | void;
+  onUpdateAssetTradeCash: (id: string, cashAmount: number | null) => Promise<void>;
   onSaveAssetRecurringPlan: (plan: Omit<AssetRecurringPlan, 'id' | 'createdAt' | 'updatedAt'>, existingId?: string) => Promise<void> | void;
   onDeleteAssetRecurringPlan: (id: string) => Promise<void> | void;
   onSyncAssetQuotes: () => Promise<void> | void;
@@ -156,9 +162,12 @@ const Analysis: React.FC<AnalysisProps> = ({
   assetRecurringPlans,
   assetPerformanceHistory,
   assetTradeRecords,
+  cashOpeningBalance,
+  onSaveCashOpeningBalance,
   onAddAssetHolding,
   onUpdateAssetHolding,
   onDeleteAssetHolding,
+  onUpdateAssetTradeCash,
   onSaveAssetRecurringPlan,
   onDeleteAssetRecurringPlan,
   onSyncAssetQuotes,
@@ -176,6 +185,7 @@ const Analysis: React.FC<AnalysisProps> = ({
   const [editingId, setEditingId] = useState('');
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [isTradeRecordsOpen, setIsTradeRecordsOpen] = useState(false);
+  const [isCashOpeningOpen, setIsCashOpeningOpen] = useState(false);
   const [isRecurringManagerOpen, setIsRecurringManagerOpen] = useState(false);
   const [isAnalyzingImage, setIsAnalyzingImage] = useState(false);
   const [screenshotResult, setScreenshotResult] = useState('');
@@ -194,11 +204,17 @@ const Analysis: React.FC<AnalysisProps> = ({
   const usdCnyRate = useMemo(() => getUsdCnyRate(assetQuoteCache), [assetQuoteCache]);
   const cnyPositions = useMemo(() => convertAssetPositionsToCny(positions, usdCnyRate), [positions, usdCnyRate]);
   const summary = useMemo(() => buildAssetSummary(cnyPositions), [cnyPositions]);
-  const freedom = useMemo(
-    () => calculateWealthFreedom(summary.totalMarketValue, transactions, expenseAverageMonths),
-    [summary.totalMarketValue, transactions, expenseAverageMonths],
+  const cash = useMemo(
+    () => calculateCashBalance(transactions, assetTradeRecords, cashOpeningBalance),
+    [transactions, assetTradeRecords, cashOpeningBalance],
   );
-  const hasUsdPositions = positions.some((position) => getAssetCurrency(position.holding) === 'USD');
+  const cashValue = cash.CNY + cash.USD * usdCnyRate;
+  const totalAssets = summary.totalMarketValue + cashValue;
+  const freedom = useMemo(
+    () => calculateWealthFreedom(totalAssets, transactions, expenseAverageMonths),
+    [totalAssets, transactions, expenseAverageMonths],
+  );
+  const needsExchangeRate = cash.USD !== 0 || positions.some((position) => getAssetCurrency(position.holding) === 'USD');
   const positionConversionRate = (holding: AssetHolding) => getAssetCurrency(holding) === 'USD' ? usdCnyRate : 1;
   const formatPositionMoney = (amount: number, holding: AssetHolding) => {
     const rate = positionConversionRate(holding);
@@ -208,9 +224,6 @@ const Analysis: React.FC<AnalysisProps> = ({
     const rate = positionConversionRate(holding);
     return rate > 0 ? formatSignedAssetMoney(amount * rate, 'CNY') : '暂无';
   };
-  const formatCostPrice = (holding: AssetHolding) => (
-    holding.shares > 0 ? formatAssetMoney(holding.costAmount / holding.shares, getAssetCurrency(holding), 4) : '暂无'
-  );
   const lastWeekEnd = getLastCompletedWeekEnd();
   const displayPerformanceHistory = useMemo(
     () => aggregateWeeklyPerformanceHistory(assetPerformanceHistory, lastWeekEnd),
@@ -228,7 +241,7 @@ const Analysis: React.FC<AnalysisProps> = ({
   );
 
   useEffect(() => {
-    if (assetHoldings.length > 0) {
+    if (assetHoldings.length > 0 || cash.USD !== 0) {
       void onSyncAssetQuotes();
     }
   }, []);
@@ -484,8 +497,8 @@ const Analysis: React.FC<AnalysisProps> = ({
       <div className="grid grid-cols-2 gap-3">
         <SummaryCard
           label="总资产"
-          value={formatAssetMoney(summary.totalMarketValue, 'CNY')}
-          subValue={hasUsdPositions ? (usdCnyRate > 0 ? `USD/CNY ${usdCnyRate.toFixed(3)}` : '汇率暂不可用') : `${positions.length}项资产`}
+          value={formatAssetMoney(totalAssets, 'CNY')}
+          subValue={needsExchangeRate ? (usdCnyRate > 0 ? `USD/CNY ${usdCnyRate.toFixed(3)}` : '汇率暂不可用') : `${positions.length}项资产`}
         />
         <SummaryCard
           label="持有收益"
@@ -504,6 +517,17 @@ const Analysis: React.FC<AnalysisProps> = ({
           value={freedom.days === null ? '暂无' : formatFreedomDays(freedom.days)}
           subValue={freedom.days === null ? '暂无日均支出' : `¥${freedom.avgDailyExpense.toFixed(2)}/天`}
         />
+      </div>
+
+      <div className="flex items-center justify-between gap-4 rounded-2xl border border-border bg-white p-4">
+        <div className="min-w-0">
+          <p className="text-[13px] font-medium text-secondary">现金余额</p>
+          <p className="mt-1 break-all text-2xl font-bold tabular-nums text-primary">{formatAssetMoney(cashValue, 'CNY')}</p>
+          {cash.USD !== 0 && <p className="mt-1 text-xs tabular-nums text-secondary">{formatAssetMoney(cash.CNY, 'CNY')} · {formatAssetMoney(cash.USD, 'USD')}</p>}
+        </div>
+        <button type="button" onClick={() => setIsCashOpeningOpen(true)} className="shrink-0 rounded-xl border border-border px-3 py-2 text-sm font-semibold text-primary">
+          期初余额
+        </button>
       </div>
 
       <div className="rounded-2xl border border-border bg-surface p-5 space-y-4">
@@ -530,7 +554,7 @@ const Analysis: React.FC<AnalysisProps> = ({
         <div className="grid grid-cols-2 gap-3">
           <div className="min-w-0">
             <p className="text-xs text-secondary">现有资产</p>
-            <p className="mt-1 text-sm font-semibold tabular-nums text-primary break-all">{formatAssetMoney(summary.totalMarketValue, 'CNY')}</p>
+            <p className="mt-1 text-sm font-semibold tabular-nums text-primary break-all">{formatAssetMoney(totalAssets, 'CNY')}</p>
           </div>
           <div className="min-w-0 text-right">
             <p className="text-xs text-secondary">目标资产</p>
@@ -594,9 +618,6 @@ const Analysis: React.FC<AnalysisProps> = ({
                   align="right"
                 />
               </div>
-              <p className="text-[11px] text-zinc-400 mt-3">
-                {position.holding.shares.toFixed(2)}份 · 成本价 {formatCostPrice(position.holding)}
-              </p>
               {position.quote?.error && <p className="text-xs text-danger mt-3">{position.quote.error}</p>}
             </button>
           ))}
@@ -625,6 +646,10 @@ const Analysis: React.FC<AnalysisProps> = ({
             </div>
           </div>
         </div>, document.body
+      )}
+      {isCashOpeningOpen && createPortal(
+        <CashOpeningForm value={cashOpeningBalance} onSave={onSaveCashOpeningBalance} onClose={() => setIsCashOpeningOpen(false)} />,
+        document.body,
       )}
       {isFormOpen && createPortal(
         <div className="fixed inset-0 bg-black/30 flex items-end justify-center" style={{ zIndex: 100 }} onClick={event => { if (event.target === event.currentTarget) requestClose(); }}>
@@ -782,7 +807,7 @@ const Analysis: React.FC<AnalysisProps> = ({
       )}
 
       {isTradeRecordsOpen && createPortal(
-        <TradeRecordsPanel records={assetTradeRecords} onClose={() => setIsTradeRecordsOpen(false)} />,
+        <TradeRecordsPanel records={assetTradeRecords} onUpdateCash={onUpdateAssetTradeCash} onClose={() => setIsTradeRecordsOpen(false)} />,
         document.body,
       )}
 
@@ -797,6 +822,63 @@ const Analysis: React.FC<AnalysisProps> = ({
         />,
         document.body,
       )}
+    </div>
+  );
+};
+
+const CashOpeningForm = ({ value, onSave, onClose }: {
+  value?: CashOpeningBalance;
+  onSave: AnalysisProps['onSaveCashOpeningBalance'];
+  onClose: () => void;
+}) => {
+  const today = toLocalDateKey(new Date());
+  const [date, setDate] = useState(value?.date ?? today);
+  const [cny, setCny] = useState(value ? String(value.CNY) : '');
+  const [usd, setUsd] = useState(value ? String(value.USD) : '');
+  const [error, setError] = useState('');
+  const [saving, setSaving] = useState(false);
+  const submit = async (clear = false) => {
+    if (saving) return;
+    if (!clear && !cny.trim() && !usd.trim()) {
+      setError('请输入期初余额');
+      return;
+    }
+    const balance = normalizeCashOpeningBalance({ date, CNY: Number(cny), USD: Number(usd) });
+    if (!clear && (!balance || date > today)) {
+      setError('请检查起算日和金额');
+      return;
+    }
+    setSaving(true);
+    try {
+      await onSave(clear ? undefined : balance);
+      onClose();
+    } catch {
+      setError('保存失败');
+      setSaving(false);
+    }
+  };
+
+  return (
+    <div className="fixed inset-0 z-[100] flex items-end justify-center bg-black/30">
+      <form role="dialog" aria-modal="true" aria-label="期初余额" onSubmit={(event) => { event.preventDefault(); void submit(); }}
+        className="w-full max-w-2xl space-y-4 rounded-t-3xl bg-white p-6">
+        <div className="flex items-center justify-between">
+          <h2 className="text-lg font-semibold text-primary">期初余额</h2>
+          <button type="button" aria-label="关闭" disabled={saving} onClick={onClose} className="p-2 text-secondary"><X className="h-5 w-5" /></button>
+        </div>
+        <label className="block">
+          <span className="mb-2 block text-xs text-secondary">起算日</span>
+          <input type="date" value={date} max={today} required onChange={(event) => setDate(event.target.value)} className="h-12 w-full rounded-xl border border-border px-4 text-primary" />
+        </label>
+        <p className="text-xs text-secondary">填写起算日开始时的余额。当日起的账单和成交另行计入。</p>
+        <Field label="人民币" value={cny} onChange={setCny} inputMode="decimal" />
+        <Field label="美元" value={usd} onChange={setUsd} inputMode="decimal" />
+        {error && <p role="alert" className="text-xs text-danger">{error}</p>}
+        <div className="flex gap-3">
+          {value && <button type="button" disabled={saving} onClick={() => void submit(true)} className="h-11 rounded-xl border border-border px-4">清除</button>}
+          <button type="submit" disabled={saving} className="h-11 flex-1 rounded-xl bg-primary text-white">保存</button>
+        </div>
+      </form>
     </div>
   );
 };
@@ -852,14 +934,33 @@ const Meta = ({ label, value, tone }: { label: string; value: string; tone?: 'po
   </div>
 );
 
-const TradeRecordsPanel = ({ records, onClose }: { records: AssetTradeRecord[]; onClose: () => void }) => {
-  const sortedRecords = [...records].sort(
+const TradeRecordsPanel = ({ records, onUpdateCash, onClose }: {
+  records: AssetTradeRecord[];
+  onUpdateCash: AnalysisProps['onUpdateAssetTradeCash'];
+  onClose: () => void;
+}) => {
+  const [editingId, setEditingId] = useState('');
+  const [cashInput, setCashInput] = useState('');
+  const [saving, setSaving] = useState(false);
+  const sortedRecords = records.filter(record => !record.cashVoided).sort(
     (left, right) => new Date(right.occurredAt).getTime() - new Date(left.occurredAt).getTime(),
   );
+  const save = async (id: string, amount: number | null) => {
+    if (saving) return;
+    setSaving(true);
+    try {
+      await onUpdateCash(id, amount);
+      setEditingId('');
+    } catch (error) {
+      alert(error instanceof Error ? error.message : '保存失败');
+    } finally {
+      setSaving(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 bg-black/30 flex items-end justify-center" style={{ zIndex: 100 }}>
-      <div className="w-full max-w-2xl max-h-[calc(100dvh-4rem)] bg-white rounded-t-3xl flex flex-col overflow-hidden">
+      <div role="dialog" aria-modal="true" aria-label="交易记录" className="w-full max-w-2xl max-h-[calc(100dvh-4rem)] bg-white rounded-t-3xl flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-6 pt-6 pb-4 border-b border-border">
           <h2 className="text-lg font-semibold text-primary">交易记录</h2>
           <button type="button" onClick={onClose} className="text-sm font-semibold text-secondary">
@@ -883,7 +984,7 @@ const TradeRecordsPanel = ({ records, onClose }: { records: AssetTradeRecord[]; 
                     <p className="text-xs text-zinc-400 mt-1">{formatDateTime(record.occurredAt)}</p>
                   </div>
                   <div className="text-right flex-shrink-0">
-                    <p className="text-sm font-semibold text-primary">{record.status === 'pending' && record.inputMode === 'shares' ? '金额待确认' : formatAssetMoney(record.amount, getAssetCurrency(record))}</p>
+                    <p className="text-sm font-semibold text-primary">{record.status === 'pending' && record.inputMode === 'shares' ? '金额待确认' : formatAssetMoney(getAssetTradeCashAmount(record), getAssetCurrency(record))}</p>
                     <p className="text-xs text-secondary mt-1">
                       {record.status === 'pending' && record.inputMode !== 'shares' ? '份额待确认' : `${record.shares.toFixed(4)}份`}
                     </p>
@@ -894,6 +995,30 @@ const TradeRecordsPanel = ({ records, onClose }: { records: AssetTradeRecord[]; 
                   <Meta label="来源" value={record.source === 'recurring' ? '定投' : '手动'} />
                   <Meta label="状态" value={record.status === 'pending' ? '待成交' : '已成交'} />
                 </div>
+                {editingId === record.id ? (
+                  <form className="mt-4 space-y-2" onSubmit={(event) => {
+                    event.preventDefault();
+                    const amount = readOptionalAmount(cashInput);
+                    if (amount === null || !Number.isFinite(amount) || amount < 0) { alert('请检查实际金额'); return; }
+                    void save(record.id, amount);
+                  }}>
+                    <Field label={getAssetCurrency(record) === 'USD' ? '实际金额（美元）' : '实际金额（人民币）'} value={cashInput} onChange={setCashInput} inputMode="decimal" />
+                    <div className="flex justify-end gap-4 text-sm">
+                      <button type="button" disabled={saving} onClick={() => setEditingId('')} className="py-2 text-secondary">取消</button>
+                      <button type="submit" disabled={saving} className="py-2 font-semibold">保存</button>
+                    </div>
+                  </form>
+                ) : (
+                  <div className="mt-2 flex justify-end gap-4 text-sm">
+                    {record.status !== 'pending' && <button type="button" disabled={saving} className="py-2 text-primary" onClick={() => {
+                      setCashInput(String(getAssetTradeCashAmount(record)));
+                      setEditingId(record.id);
+                    }}>更正金额</button>}
+                    <button type="button" disabled={saving} className="py-2 text-danger" onClick={() => {
+                      if (window.confirm('删除这笔交易记录？如需修正份额，请编辑资产。')) void save(record.id, null);
+                    }}>删除</button>
+                  </div>
+                )}
               </div>
             ))
           )}
@@ -1491,7 +1616,7 @@ const formatDateTime = (value: string) => {
 const profitTone = (value: number) => (value >= 0 ? 'text-danger' : 'text-success');
 
 const formatAssetMoney = (value: number, currency: AssetCurrency, digits = 2) =>
-  `${value < 0 ? '-' : ''}${currency === 'USD' ? '$' : '¥'}${Math.abs(value).toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
+  `${value <= -0.5 * 10 ** -digits ? '-' : ''}${currency === 'USD' ? '$' : '¥'}${Math.abs(value).toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;
 
 const formatSignedAssetMoney = (value: number, currency: AssetCurrency, digits = 2) =>
   `${value >= 0 ? '+' : '-'}${currency === 'USD' ? '$' : '¥'}${Math.abs(value).toLocaleString('zh-CN', { minimumFractionDigits: digits, maximumFractionDigits: digits })}`;

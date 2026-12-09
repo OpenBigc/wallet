@@ -55,6 +55,7 @@ export class Wallet {
     if(operation.mode === 'seed') await this.backup('首次迁移');
     const trades = operation.changes.filter(c=>c.kind==='assetTradeRecords' && c.value);
     const tradeHoldings = new Set(trades.map(c=>String(c.value!.holdingId)));
+    const newHoldings = new Set<string>();
     // 先保存分类、持仓和规则，再将独立交易应用到当前服务器持仓。
     for(const change of operation.changes.filter(c=>c.kind!=='assetTradeRecords')) {
       const current = this.value(change.kind,change.id);
@@ -78,6 +79,7 @@ export class Wallet {
         value.nextDueDate = [String(current.nextDueDate),String(value.nextDueDate)].sort().at(-1);
       }
       if(change.kind==='transactions' && change.id.startsWith('recurring:') && this.rows.has(keyOf(change.kind,change.id))) continue;
+      if(change.kind==='assetHoldings' && value && !current) newHoldings.add(change.id);
       await this.set({...change,value});
       if(change.kind==='assetHoldings' && value===null) {
         for(const row of [...this.rows.values()]) {
@@ -105,11 +107,12 @@ export class Wallet {
         continue;
       }
       // 已结算交易和删除标记不能被另一个设备重复执行。
-      if(existing && (current===null || current?.status!=='pending')) continue;
+      if(existing && (current===null || current?.cashVoided===true || current?.status!=='pending')) continue;
       if(!trade) { await this.set(change); continue; }
       const holding = this.value('assetHoldings',String(trade.holdingId));
       if(!holding) throw new HttpError(409,'持仓已删除',{code:'HOLDING_DELETED'});
-      if(trade.status!=='pending') {
+      // 新建持仓随交易上传时，持仓快照已包含这批成交。
+      if(trade.status!=='pending' && !newHoldings.has(String(trade.holdingId))) {
         const quantity=Number(trade.shares), amount=Number(trade.amount);
         if(trade.tradeType==='sell') {
           if(quantity>holding.shares+1e-8) throw new HttpError(409,'卖出份额超过当前持仓',{code:'INSUFFICIENT_SHARES'});

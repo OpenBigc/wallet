@@ -37,4 +37,28 @@ public class SyncDocumentTest {
         assertEquals(220,result.getJSONArray("assetHoldings").getJSONObject(0).getDouble("costAmount"),0.0001);
         assertEquals(22,overlay(result,op).getJSONArray("assetHoldings").getJSONObject(0).getDouble("shares"),0.0001);
     }
+
+    @Test public void cashCorrectionAndDeletionDoNotReplayCompletedTrade() throws Exception {
+        JSONObject before = new JSONObject("{\"assetHoldings\":[{\"id\":\"h\",\"shares\":12,\"costAmount\":120}],\"assetTradeRecords\":[{\"id\":\"t\",\"holdingId\":\"h\",\"shares\":2,\"amount\":20,\"tradeType\":\"buy\",\"status\":\"completed\"}]}");
+        JSONObject edited = copy(before);
+        records(edited, "assetTradeRecords").get("t").put("cashAmount", 18);
+        JSONObject corrected = overlay(before, new JSONObject().put("changes", diff(before, edited)));
+        assertEquals(18, records(corrected, "assetTradeRecords").get("t").getInt("cashAmount"));
+        JSONObject deleted = copy(corrected);
+        records(deleted, "assetTradeRecords").get("t").put("cashVoided", true);
+        JSONObject result = overlay(corrected, new JSONObject().put("changes", diff(corrected, deleted)));
+        assertTrue(records(result, "assetTradeRecords").get("t").getBoolean("cashVoided"));
+        assertEquals(12, records(result, "assetHoldings").get("h").getInt("shares"));
+    }
+
+    @Test public void initialHoldingAlreadyIncludesItsTrade() throws Exception {
+        JSONObject empty = new JSONObject();
+        JSONObject captured = new JSONObject("{\"assetHoldings\":[{\"id\":\"h\",\"shares\":2,\"costAmount\":20}],\"assetTradeRecords\":[{\"id\":\"t\",\"holdingId\":\"h\",\"shares\":2,\"amount\":20,\"tradeType\":\"buy\",\"status\":\"completed\"}]}");
+        JSONObject operation = new JSONObject().put("changes", diff(empty, captured));
+        JSONObject view = overlay(empty, operation);
+        assertEquals(2, records(view, "assetHoldings").get("h").getInt("shares"));
+        assertEquals(20, records(view, "assetHoldings").get("h").getInt("costAmount"));
+        assertEquals(1, records(view, "assetTradeRecords").size());
+        assertEquals(2, records(overlay(view, operation), "assetHoldings").get("h").getInt("shares"));
+    }
 }

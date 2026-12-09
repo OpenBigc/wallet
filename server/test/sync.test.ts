@@ -225,3 +225,50 @@ test('刷新会话、修改密码撤销旧会话',async()=>{
   assert.equal((await call({...u,accessToken:old},'GET','/sync/pull')).statusCode,401);
   assert.equal((await call(u,'GET','/sync/pull')).statusCode,401);
 });
+
+test('更正交易金额不重放结算，删除待成交交易后忽略迟到的结算',async()=>{
+  const u=await account();
+  const holding={id:'cash-h',assetType:'fund',code:'000001',market:'fund',name:'测试基金',
+    shares:10,costAmount:100,createdAt:'2026-09-04',updatedAt:'2026-09-04'};
+  const completed={id:'cash-completed',holdingId:holding.id,assetType:'fund',code:'000001',name:'测试基金',
+    tradeType:'buy',source:'manual',status:'completed',shares:2,amount:20,price:10,
+    occurredAt:'2026-09-04',createdAt:'2026-09-04'};
+  const pending={...completed,id:'cash-pending',status:'pending',shares:0,price:0};
+  assert.equal((await push(u,[op([
+    {kind:'assetHoldings',id:holding.id,value:holding},
+    {kind:'assetTradeRecords',id:completed.id,value:completed},
+    {kind:'assetTradeRecords',id:pending.id,value:pending},
+  ],'seed')])).statusCode,200);
+  assert.equal((await push(u,[op([
+    {kind:'assetTradeRecords',id:completed.id,value:{...completed,cashAmount:19},fields:['cashAmount']},
+    {kind:'assetTradeRecords',id:pending.id,value:{...pending,cashVoided:true},fields:['cashVoided']},
+  ])])).statusCode,200);
+  assert.equal((await push(u,[op([
+    {kind:'assetHoldings',id:holding.id,value:{...holding,shares:12,costAmount:120},fields:['shares','costAmount']},
+    {kind:'assetTradeRecords',id:pending.id,value:{...pending,status:'completed',shares:2,price:10},fields:['status','shares','price']},
+  ])])).statusCode,200);
+  const changes=(await call(u,'GET','/sync/pull?cursor=0')).json().changes;
+  assert.equal(changes.find((row:any)=>row.id===holding.id).value.shares,10);
+  assert.equal(changes.find((row:any)=>row.id===completed.id).value.cashAmount,19);
+  assert.equal(changes.find((row:any)=>row.id===pending.id).value.status,'pending');
+  assert.equal(changes.find((row:any)=>row.id===pending.id).value.cashVoided,true);
+});
+
+test('截图首次建仓时只保存一份持仓和一条买入交易',async()=>{
+  const u=await account();
+  const holding={id:'first-capture-h',assetType:'fund',code:'000001',market:'fund',name:'测试基金',
+    shares:2,costAmount:20,createdAt:'2026-09-04',updatedAt:'2026-09-04'};
+  const trade={id:'first-capture-t',holdingId:holding.id,assetType:'fund',code:'000001',name:'测试基金',
+    tradeType:'buy',source:'manual',status:'completed',shares:2,amount:20,price:10,
+    occurredAt:'2026-09-04',createdAt:'2026-09-04'};
+  const changes=[{kind:'assetHoldings',id:holding.id,value:holding},{kind:'assetTradeRecords',id:trade.id,value:trade}];
+  assert.equal((await push(u,[op(changes)])).statusCode,200);
+  let rows=(await call(u,'GET','/sync/pull?cursor=0')).json().changes;
+  assert.equal(rows.find((row:any)=>row.id===holding.id).value.shares,2);
+  assert.equal(rows.find((row:any)=>row.id===holding.id).value.costAmount,20);
+  assert.equal(rows.find((row:any)=>row.id===trade.id).value.amount,20);
+  assert.equal((await push(u,[op(changes)])).statusCode,200);
+  rows=(await call(u,'GET','/sync/pull?cursor=0')).json().changes;
+  assert.equal(rows.find((row:any)=>row.id===holding.id).value.shares,2);
+  assert.equal(rows.filter((row:any)=>row.kind==='assetTradeRecords').length,1);
+});

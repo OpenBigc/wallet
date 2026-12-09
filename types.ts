@@ -10,6 +10,7 @@ export interface Category {
 
 export interface Transaction {
   id: string;
+  assetTradeId?: string;
   amount: number;
   type: TransactionType;
   categoryId: string;
@@ -164,6 +165,8 @@ export interface AssetTradeRecord {
   inputMode?: 'amount' | 'shares';
   shares: number;
   amount: number;
+  cashAmount?: number;
+  cashVoided?: boolean;
   price: number;
   occurredAt: string;
   createdAt: string;
@@ -239,6 +242,13 @@ export interface AutoBookkeepingSettings {
 export interface AppSettings {
   expenseAverageMonths: number;
   fundQuoteSource: FundQuoteSource;
+  cashOpeningBalance?: CashOpeningBalance;
+}
+
+export interface CashOpeningBalance {
+  date: string;
+  CNY: number;
+  USD: number;
 }
 
 export interface WalletSnapshot {

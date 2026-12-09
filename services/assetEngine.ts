@@ -677,7 +677,7 @@ export const mergeAssetPerformanceHistory = (
     .slice(-maxDays);
 };
 
-const toLocalDateKey = (date: Date) =>
+export const toLocalDateKey = (date: Date) =>
   `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
 
 const parseLocalDateKey = (dateKey: string) => {
@@ -700,13 +700,13 @@ export const getWeekEndKey = (dateKey: string) => {
 
 const quoteKey = (quote: Pick<AssetQuote, 'assetType' | 'code'>) => `${quote.assetType}:${quote.code}`;
 
-export const isAssetQuoteCacheCurrent = (holdings: AssetHolding[], quotes: AssetQuote[], weekEnd: string) => {
+export const isAssetQuoteCacheCurrent = (holdings: AssetHolding[], quotes: AssetQuote[], weekEnd: string, needsUsdCashRate = false) => {
   const quoteMap = new Map(quotes.map((quote) => [quoteKey(quote), quote]));
   const benchmark = quoteMap.get('index:000001');
   return (
-    benchmark?.periodEnd === weekEnd &&
+    (!holdings.length || benchmark?.periodEnd === weekEnd) &&
     holdings.every((holding) => quoteMap.get(quoteKey(holding))?.periodEnd === weekEnd) &&
-    (!holdings.some((holding) => getAssetCurrency(holding) === 'USD') || quoteMap.get('index:USDCNY')?.periodEnd === weekEnd)
+    (!(needsUsdCashRate || holdings.some((holding) => getAssetCurrency(holding) === 'USD')) || quoteMap.get('index:USDCNY')?.periodEnd === weekEnd)
   );
 };
 

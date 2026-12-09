@@ -13,6 +13,7 @@ import {
   AssetRecurringPlan,
   AssetTradeRecord,
   AutoBookkeepingSettings,
+  CashOpeningBalance,
   CaptureAttemptLog,
   Category,
   FundQuoteSourceOption,
@@ -67,8 +68,10 @@ import {
   syncWebAssetQuotes,
   syncWebWeeklyAssetQuotes,
   testNativeFundQuoteSource,
+  updateNativeAssetTradeCash,
 } from './services/walletStore';
 import { mergeBackupData } from './services/dataBackup';
+import { calculateCashBalance } from './services/cashBalance';
 import { Cloud, getCloudStatus } from './services/cloudSync';
 import { getNativeAccountId } from './services/nativeScope';
 import {
@@ -89,6 +92,7 @@ import {
   normalizeAssetImportCandidate,
   planAssetScreenshotChanges,
   summarizeAssetScreenshotChanges,
+  toLocalDateKey,
 } from './services/assetEngine';
 
 const App: React.FC = () => {
@@ -115,7 +119,8 @@ const App: React.FC = () => {
   const [appSettings, setAppSettings] = useState<AppSettings>(buildDefaultSnapshot().appSettings);
   const [autoBookkeepingSettings, setAutoBookkeepingSettings] = useState<AutoBookkeepingSettings>(defaultAutoBookkeepingSettings());
   const [isInitialized, setIsInitialized] = useState(false);
-  const [isSyncingAssets, setIsSyncingAssets] = useState(false);
+  const syncingAssetsRef = useRef(false);
+  const webAssetRevision = useRef(0);
   const [assetSyncNotice, setAssetSyncNotice] = useState('');
   const isHydratingRef = useRef(false);
   const llmConfigSaveRequestRef = useRef(0);
@@ -124,10 +129,7 @@ const App: React.FC = () => {
   const hasLoadedRef = useRef(false);
   const [storageError, setStorageError] = useState('');
 
-  const getTodayKey = () => {
-    const today = new Date();
-    return `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
-  };
+  const getTodayKey = () => toLocalDateKey(new Date());
 
   const applySnapshot = useCallback((snapshot: WalletSnapshot) => {
     if (snapshot.cloudAccountId) {
@@ -137,6 +139,7 @@ const App: React.FC = () => {
       appliedRevisionRef.current = {accountId: snapshot.cloudAccountId, revision: snapshot.localRevision ?? 0};
     }
     hasLoadedRef.current = true;
+    webAssetRevision.current += 1;
     setSnapshotMeta({
       storeVersion: snapshot.storeVersion,
       migratedFromWebStorage: snapshot.migratedFromWebStorage,
@@ -347,7 +350,7 @@ const App: React.FC = () => {
 
       const pendingTradeEntries = tradeRecords
         .map((record, index) => ({ record, index }))
-        .filter(({ record }) => record.status === 'pending')
+        .filter(({ record }) => record.status === 'pending' && !record.cashVoided)
         .sort((left, right) => new Date(left.record.occurredAt).getTime() - new Date(right.record.occurredAt).getTime());
 
       for (const { record, index } of pendingTradeEntries) {
@@ -408,7 +411,9 @@ const App: React.FC = () => {
           name: quote?.name || record.name,
           status: 'completed',
           shares: settledShares,
-          amount: record.inputMode === 'shares' ? settledShares * confirmedPrice : record.amount,
+          amount: record.tradeType === 'sell' && settledShares < settledQuantity.shares
+            ? settledShares * confirmedPrice
+            : settledQuantity.amount,
           price: confirmedPrice,
           priceSource: 'confirmed',
           settledAt,
@@ -768,10 +773,10 @@ const App: React.FC = () => {
     saveWebSnapshot(buildCurrentSnapshot());
   }, [buildCurrentSnapshot, isInitialized, runningInAndroid]);
 
-  const handleAddTransaction = async (data: Omit<Transaction, 'id'>) => {
+  const handleAddTransaction = async (data: Omit<Transaction, 'id'>, id: string) => {
     const now = new Date().toISOString();
     const newTransaction: Transaction = {
-      id: uuidv4(),
+      id,
       createdBy: 'manual',
       createdAt: now,
       updatedAt: now,
@@ -783,7 +788,7 @@ const App: React.FC = () => {
       return;
     }
 
-    setTransactions((previous) => [newTransaction, ...previous]);
+    setTransactions((previous) => [newTransaction, ...previous.filter(transaction => transaction.id !== id)]);
   };
 
   const handleUpdateTransaction = async (id: string, data: Partial<Transaction>) => {
@@ -1012,18 +1017,21 @@ const App: React.FC = () => {
   };
 
   const syncAssetQuotesForSnapshot = useCallback(
-    async (holdings: AssetHolding[], baseSnapshot: WalletSnapshot, force = false) => {
-      if (baseSnapshot.assetHoldings.length === 0 || isSyncingAssets) {
+    async (baseSnapshot: WalletSnapshot, force = false) => {
+      const { appSettings, assetHoldings, assetTradeRecords, transactions } = baseSnapshot;
+      const needsUsdCashRate = calculateCashBalance(transactions, assetTradeRecords, appSettings.cashOpeningBalance).USD !== 0;
+      if ((!assetHoldings.length && !needsUsdCashRate) || syncingAssetsRef.current) {
         return;
       }
 
-      setIsSyncingAssets(true);
+      const assetRevision = webAssetRevision.current;
+      syncingAssetsRef.current = true;
       try {
         const recurringResult = await processAssetRecurringPlans(baseSnapshot);
         const workingSnapshot = recurringResult.snapshot;
         const weekEnd = getLastCompletedWeekEnd();
         const needsWeeklyQuotes =
-          force || !isAssetQuoteCacheCurrent(workingSnapshot.assetHoldings, workingSnapshot.assetQuoteCache, weekEnd);
+          force || !isAssetQuoteCacheCurrent(workingSnapshot.assetHoldings, workingSnapshot.assetQuoteCache, weekEnd, needsUsdCashRate);
 
         if (!needsWeeklyQuotes && !recurringResult.hasUpdates) {
           return;
@@ -1032,8 +1040,8 @@ const App: React.FC = () => {
         let nextSnapshot = workingSnapshot;
         if (needsWeeklyQuotes) {
           const quotes = runningInAndroid
-            ? await syncNativeWeeklyAssetQuotes(workingSnapshot.assetHoldings, workingSnapshot.appSettings.fundQuoteSource, weekEnd)
-            : await syncWebWeeklyAssetQuotes(workingSnapshot.assetHoldings, workingSnapshot.appSettings.fundQuoteSource, weekEnd);
+            ? await syncNativeWeeklyAssetQuotes(workingSnapshot.assetHoldings, appSettings.fundQuoteSource, weekEnd, needsUsdCashRate)
+            : await syncWebWeeklyAssetQuotes(workingSnapshot.assetHoldings, appSettings.fundQuoteSource, weekEnd, needsUsdCashRate);
           const updatedQuoteCache = mergeWeeklyAssetQuotes(workingSnapshot.assetQuoteCache, quotes, weekEnd);
           const quoteNameMap = new Map<string, AssetQuote>(
             quotes.filter((quote) => quote.name.trim()).map((quote) => [`${quote.assetType}:${quote.code}`, quote]),
@@ -1076,18 +1084,22 @@ const App: React.FC = () => {
 
         if (runningInAndroid) {
           applySnapshot(await saveNativeSnapshot(nextSnapshot));
-        } else {
-          applySnapshot(nextSnapshot);
+        } else if (webAssetRevision.current === assetRevision) {
+          setAssetHoldings(nextSnapshot.assetHoldings);
+          setAssetQuoteCache(nextSnapshot.assetQuoteCache);
+          setAssetRecurringPlans(nextSnapshot.assetRecurringPlans);
+          setAssetPerformanceHistory(nextSnapshot.assetPerformanceHistory);
+          setAssetTradeRecords(nextSnapshot.assetTradeRecords);
         }
         setAssetSyncNotice('');
       } catch (error) {
         console.error('Failed to sync asset quotes', error);
         setAssetSyncNotice('行情同步失败');
       } finally {
-        setIsSyncingAssets(false);
+        syncingAssetsRef.current = false;
       }
     },
-    [applySnapshot, isSyncingAssets, processAssetRecurringPlans, runningInAndroid],
+    [applySnapshot, processAssetRecurringPlans, runningInAndroid],
   );
 
   const handleFetchTradeQuote = useCallback(
@@ -1112,7 +1124,7 @@ const App: React.FC = () => {
     if (runningInAndroid) {
       const nextSnapshot = await saveNativeAssetHolding(assetHolding);
       applySnapshot(nextSnapshot);
-      void syncAssetQuotesForSnapshot(nextSnapshot.assetHoldings, nextSnapshot);
+      void syncAssetQuotesForSnapshot(nextSnapshot);
       return;
     }
 
@@ -1121,7 +1133,7 @@ const App: React.FC = () => {
       assetHoldings: [assetHolding, ...assetHoldings],
     });
     applySnapshot(nextSnapshot);
-    void syncAssetQuotesForSnapshot(nextSnapshot.assetHoldings, nextSnapshot);
+    void syncAssetQuotesForSnapshot(nextSnapshot);
   };
 
   const handleUpdateAssetHolding = async (
@@ -1162,7 +1174,7 @@ const App: React.FC = () => {
     });
     const savedSnapshot = runningInAndroid ? await saveNativeSnapshot(nextSnapshot) : nextSnapshot;
     applySnapshot(savedSnapshot);
-    void syncAssetQuotesForSnapshot(savedSnapshot.assetHoldings, savedSnapshot);
+    void syncAssetQuotesForSnapshot(savedSnapshot);
   };
 
   const handleDeleteAssetHolding = async (id: string) => {
@@ -1171,6 +1183,7 @@ const App: React.FC = () => {
       return;
     }
 
+    webAssetRevision.current += 1;
     setAssetHoldings((previous) => previous.filter((holding) => holding.id !== id));
     setAssetRecurringPlans((previous) => previous.filter((plan) => plan.holdingId !== id));
     setAssetQuoteCache((previous) => {
@@ -1180,6 +1193,18 @@ const App: React.FC = () => {
       }
       return previous.filter((quote) => quote.assetType !== deleted.assetType || quote.code !== deleted.code);
     });
+  };
+
+  const handleUpdateAssetTradeCash = async (id: string, cashAmount: number | null) => {
+    if (runningInAndroid) {
+      applySnapshot(await updateNativeAssetTradeCash(id, cashAmount));
+      return;
+    }
+    webAssetRevision.current += 1;
+    setAssetTradeRecords(previous => previous.map(trade => {
+      if (trade.id !== id || trade.cashVoided) return trade;
+      return cashAmount === null ? { ...trade, cashVoided: true } : { ...trade, cashAmount };
+    }));
   };
 
   const handleSaveAssetRecurringPlan = async (data: Omit<AssetRecurringPlan, 'id' | 'createdAt' | 'updatedAt'>, existingId?: string) => {
@@ -1201,12 +1226,12 @@ const App: React.FC = () => {
     if (runningInAndroid) {
       const savedSnapshot = await saveNativeAssetRecurringPlan(plan);
       applySnapshot(savedSnapshot);
-      void syncAssetQuotesForSnapshot(savedSnapshot.assetHoldings, savedSnapshot);
+      void syncAssetQuotesForSnapshot(savedSnapshot);
       return;
     }
 
     applySnapshot(nextSnapshot);
-    void syncAssetQuotesForSnapshot(nextSnapshot.assetHoldings, nextSnapshot);
+    void syncAssetQuotesForSnapshot(nextSnapshot);
   };
 
   const handleDeleteAssetRecurringPlan = async (id: string) => {
@@ -1224,8 +1249,8 @@ const App: React.FC = () => {
   };
 
   const handleSyncAssetQuotes = useCallback(async () => {
-    await syncAssetQuotesForSnapshot(assetHoldings, buildCurrentSnapshot());
-  }, [assetHoldings, buildCurrentSnapshot, syncAssetQuotesForSnapshot]);
+    await syncAssetQuotesForSnapshot(buildCurrentSnapshot());
+  }, [buildCurrentSnapshot, syncAssetQuotesForSnapshot]);
 
   const handleAnalyzeAssetScreenshot = async (
     imageBase64: string,
@@ -1330,7 +1355,7 @@ const App: React.FC = () => {
     });
     const savedSnapshot = runningInAndroid ? await saveNativeSnapshot(nextSnapshot) : nextSnapshot;
     applySnapshot(savedSnapshot);
-    void syncAssetQuotesForSnapshot(savedSnapshot.assetHoldings, savedSnapshot);
+    void syncAssetQuotesForSnapshot(savedSnapshot);
 
     return { summary: summarizeAssetScreenshotChanges(changes), appliedCount: changes.length };
   };
@@ -1346,14 +1371,25 @@ const App: React.FC = () => {
       const savedSnapshot = await saveNativeSnapshot(nextSnapshot);
       applySnapshot(savedSnapshot);
       if (fundQuoteSourceChanged) {
-        await syncAssetQuotesForSnapshot(savedSnapshot.assetHoldings, savedSnapshot, true);
+        await syncAssetQuotesForSnapshot(savedSnapshot, true);
       }
       return;
     }
 
     applySnapshot(nextSnapshot);
     if (fundQuoteSourceChanged) {
-      await syncAssetQuotesForSnapshot(nextSnapshot.assetHoldings, nextSnapshot, true);
+      await syncAssetQuotesForSnapshot(nextSnapshot, true);
+    }
+  };
+
+  const handleSaveCashOpeningBalance = async (cashOpeningBalance?: CashOpeningBalance) => {
+    const nextSnapshot = normalizeSnapshot({ ...buildCurrentSnapshot(), appSettings: { ...appSettings, cashOpeningBalance } });
+    const savedSnapshot = runningInAndroid ? await saveNativeSnapshot(nextSnapshot) : nextSnapshot;
+    if (runningInAndroid) applySnapshot(savedSnapshot);
+    else setAppSettings(savedSnapshot.appSettings);
+    const usd = calculateCashBalance(savedSnapshot.transactions, savedSnapshot.assetTradeRecords, cashOpeningBalance).USD;
+    if (usd !== 0 && !getUsdCnyRate(savedSnapshot.assetQuoteCache)) {
+      void syncAssetQuotesForSnapshot(savedSnapshot);
     }
   };
 
@@ -1390,9 +1426,12 @@ const App: React.FC = () => {
             assetRecurringPlans={assetRecurringPlans}
             assetPerformanceHistory={assetPerformanceHistory}
             assetTradeRecords={assetTradeRecords}
+            cashOpeningBalance={appSettings.cashOpeningBalance}
+            onSaveCashOpeningBalance={handleSaveCashOpeningBalance}
             onAddAssetHolding={handleAddAssetHolding}
             onUpdateAssetHolding={handleUpdateAssetHolding}
             onDeleteAssetHolding={handleDeleteAssetHolding}
+            onUpdateAssetTradeCash={handleUpdateAssetTradeCash}
             onSaveAssetRecurringPlan={handleSaveAssetRecurringPlan}
             onDeleteAssetRecurringPlan={handleDeleteAssetRecurringPlan}
             onSyncAssetQuotes={handleSyncAssetQuotes}
@@ -1519,6 +1558,7 @@ const App: React.FC = () => {
         categories={categories}
         onAddCategory={handleAddCategory}
         editData={editingTransaction}
+        assetTradeRecords={assetTradeRecords}
       />
     </div>
   );

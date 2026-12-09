@@ -36,6 +36,7 @@ import {
   parseUsdCnyRateResponse,
 } from './assetEngine';
 import { normalizeCategoryState } from './categoryState';
+import { normalizeCashOpeningBalance } from './cashBalance';
 
 const STORAGE_KEYS = {
   transactions: 'smartwallet_transactions',
@@ -64,6 +65,7 @@ interface WalletDataPlugin {
   saveLlmConfig(options: { accountId?: string; llmConfig: LLMConfig }): Promise<WalletSnapshot>;
   upsertAssetHolding(options: { accountId?: string; assetHolding: AssetHolding }): Promise<WalletSnapshot>;
   deleteAssetHolding(options: { accountId?: string; id: string }): Promise<WalletSnapshot>;
+  updateAssetTradeCash(options: { accountId?: string; id: string; cashAmount: number | null }): Promise<WalletSnapshot>;
   upsertAssetRecurringPlan(options: { accountId?: string; assetRecurringPlan: AssetRecurringPlan }): Promise<WalletSnapshot>;
   deleteAssetRecurringPlan(options: { accountId?: string; id: string }): Promise<WalletSnapshot>;
   syncAssetQuotes(options: { accountId?: string; assetHoldings: AssetHolding[]; fundQuoteSource: FundQuoteSource }): Promise<{ quotes: AssetQuote[] }>;
@@ -72,6 +74,7 @@ interface WalletDataPlugin {
     assetHoldings: AssetHolding[];
     fundQuoteSource: FundQuoteSource;
     weekEnd: string;
+    needsUsdCashRate: boolean;
   }): Promise<{ quotes: AssetQuote[] }>;
   testFundQuoteSource(options: { accountId?: string;
     source: FundQuoteSourceOption;
@@ -311,6 +314,9 @@ const normalizeAssetTradeRecords = (assetTradeRecords?: AssetTradeRecord[] | nul
             recurringPlanId: typeof record.recurringPlanId === 'string' && record.recurringPlanId ? record.recurringPlanId : undefined,
             shares,
             amount,
+            cashAmount: typeof record.cashAmount === 'number' && Number.isFinite(record.cashAmount) && record.cashAmount >= 0
+              ? record.cashAmount : undefined,
+            cashVoided: record.cashVoided === true ? true : undefined,
             price:
               typeof record.price === 'number' && Number.isFinite(record.price)
                 ? Math.max(0, record.price)
@@ -356,7 +362,9 @@ const normalizeAutoBookkeepingSettings = (
 const normalizeAppSettings = (appSettings?: Partial<AppSettings> | Record<string, unknown> | null): AppSettings => {
   const months = appSettings?.expenseAverageMonths;
   const fundQuoteSource = appSettings?.fundQuoteSource;
+  const cashOpeningBalance = normalizeCashOpeningBalance(appSettings?.cashOpeningBalance);
   return {
+    ...(cashOpeningBalance ? { cashOpeningBalance } : {}),
     expenseAverageMonths:
       typeof months === 'number' && Number.isInteger(months) ? Math.min(12, Math.max(1, months)) : 1,
     fundQuoteSource:
@@ -491,6 +499,9 @@ export const saveNativeAssetHolding = async (assetHolding: AssetHolding) =>
 export const deleteNativeAssetHolding = async (id: string) =>
   normalizeSnapshot(await WalletData.deleteAssetHolding({ accountId: getNativeAccountId(), id }));
 
+export const updateNativeAssetTradeCash = async (id: string, cashAmount: number | null) =>
+  normalizeSnapshot(await WalletData.updateAssetTradeCash({ accountId: getNativeAccountId(), id, cashAmount }));
+
 export const saveNativeAssetRecurringPlan = async (assetRecurringPlan: AssetRecurringPlan) =>
   normalizeSnapshot(await WalletData.upsertAssetRecurringPlan({ accountId: getNativeAccountId(), assetRecurringPlan }));
 
@@ -506,12 +517,14 @@ export const syncNativeWeeklyAssetQuotes = async (
   assetHoldings: AssetHolding[],
   fundQuoteSource: FundQuoteSource,
   weekEnd: string,
+  needsUsdCashRate = false,
 ) => {
   const result = await WalletData.syncWeeklyAssetQuotes({
     accountId: getNativeAccountId(),
     assetHoldings,
     fundQuoteSource,
     weekEnd,
+    needsUsdCashRate,
   });
   return normalizeAssetQuotes(result.quotes);
 };
@@ -611,6 +624,7 @@ export const syncWebWeeklyAssetQuotes = async (
   assetHoldings: AssetHolding[],
   fundQuoteSource: FundQuoteSource = 'eastmoney',
   weekEnd: string,
+  needsUsdCashRate = false,
 ) => {
   const syncedAt = new Date().toISOString();
   const startDate = shiftDateKey(weekEnd, -40);
@@ -623,7 +637,7 @@ export const syncWebWeeklyAssetQuotes = async (
         holding,
         symbol: holding.market === 'us' ? `us${holding.code}` : `${holding.market === 'sh' ? 'sh' : 'sz'}${holding.code}`,
       })),
-    { holding: null, symbol: 'sh000001' },
+    ...(assetHoldings.length ? [{ holding: null, symbol: 'sh000001' }] : []),
   ];
 
   for (const { holding, symbol } of klineTargets) {
@@ -699,7 +713,7 @@ export const syncWebWeeklyAssetQuotes = async (
     }
   }
 
-  if (assetHoldings.some((holding) => getAssetCurrency(holding) === 'USD')) {
+  if (needsUsdCashRate || assetHoldings.some((holding) => getAssetCurrency(holding) === 'USD')) {
     try {
       const response = await fetch(`https://api.frankfurter.dev/v2/rate/USD/CNY?date=${weekEnd}`);
       const quote = parseUsdCnyRateResponse(await response.text(), syncedAt);

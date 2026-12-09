@@ -129,6 +129,7 @@ public final class WalletDatabase extends SQLiteOpenHelper {
             JSONObject current=readDocument(db,account);
             JSONObject base=candidate.has("localRevision")?revisionDocument(account,candidate.optLong("localRevision")):current;
             JSONArray changed=diff(base,candidate);
+            rejectDeletedTradeSettlement(current, changed);
             // 页面级快照可能在账户切换或异步行情返回时过期。云端删除只能走明确的记录删除入口。
             if(!allowDeletes&&!account.equals(LOCAL_ACCOUNT))changed=withoutDeletions(changed);
             JSONObject merged=apply(current,changed,true);
@@ -139,6 +140,19 @@ public final class WalletDatabase extends SQLiteOpenHelper {
         CloudSync.schedule(context,account);
         com.smartwallet.app.CloudSyncPlugin.changed(false);
         return load(account);
+    }
+    private static void rejectDeletedTradeSettlement(JSONObject current, JSONArray changes) {
+        java.util.Map<String, JSONObject> trades = records(current, "assetTradeRecords");
+        for (int i = 0; i < changes.length(); i++) {
+            JSONObject change = changes.optJSONObject(i);
+            if (!"assetTradeRecords".equals(change.optString("kind"))) continue;
+            JSONObject existing = trades.get(change.optString("id"));
+            JSONObject next = change.optJSONObject("value");
+            if (existing != null && existing.optBoolean("cashVoided") && "pending".equals(existing.optString("status")) &&
+                next != null && "completed".equals(next.optString("status"))) {
+                throw new IllegalStateException("交易已删除");
+            }
+        }
     }
     public synchronized JSONArray pending(String account) {
         JSONArray result=new JSONArray();

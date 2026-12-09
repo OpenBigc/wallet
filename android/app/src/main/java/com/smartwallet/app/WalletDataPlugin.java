@@ -164,6 +164,21 @@ public class WalletDataPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void updateAssetTradeCash(PluginCall call) {
+        try {
+            String id = call.getString("id", "");
+            Object value = call.getData().opt("cashAmount");
+            if (id.isEmpty() || !(value instanceof Number || value == JSONObject.NULL)) {
+                call.reject("交易记录或金额无效");
+                return;
+            }
+            call.resolve(toJsObject(repository(call).updateAssetTradeCash(id, value instanceof Number ? ((Number) value).doubleValue() : null)));
+        } catch (Exception exception) {
+            call.reject(exception.getMessage() == null ? "数据保存失败" : exception.getMessage());
+        }
+    }
+
+    @PluginMethod
     public void syncAssetQuotes(PluginCall call) {
         try {
         JSArray assetHoldings = call.getArray("assetHoldings");
@@ -189,7 +204,8 @@ public class WalletDataPlugin extends Plugin {
         JSONArray quotes = new AssetQuoteClient().syncWeekly(
             assetHoldings == null ? new JSArray() : assetHoldings,
             fundQuoteSource,
-            weekEnd
+            weekEnd,
+            Boolean.TRUE.equals(call.getBoolean("needsUsdCashRate", false))
         );
         JSObject result = new JSObject();
         result.put("quotes", quotes);
