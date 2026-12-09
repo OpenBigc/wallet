@@ -34,6 +34,7 @@ import {
   WalletBackupData,
 } from '../types';
 import { buildBackupPayload, parseBackupFile } from '../services/dataBackup';
+import { isExternalBillCategory } from '../services/externalBills';
 import { DEFAULT_CAPTURE_PROMPT } from '../services/walletStore';
 import AccessibilityRecoverySetup from './AccessibilityRecoverySetup';
 import { getRetryableCaptureLogIds } from './captureLogRetry';
@@ -128,6 +129,7 @@ const Settings: React.FC<SettingsProps> = ({
     () => new Map(transactions.map((transaction) => [transaction.id, transaction])),
     [transactions],
   );
+  const externalRecurringProfiles = recurringProfiles.filter(profile => isExternalBillCategory(profile.type, profile.categoryId));
   const retryableLogIds = useMemo(() => getRetryableCaptureLogIds(captureLogs), [captureLogs]);
 
   useLayoutEffect(() => {
@@ -745,13 +747,13 @@ const Settings: React.FC<SettingsProps> = ({
 
 
           </SettingsPanel>
-          <SettingsPanel id="recurring" title="周期记账" value={String(recurringProfiles.length)} open={activeSection === 'recurring'} onToggle={toggleSection}>
+          <SettingsPanel id="recurring" title="周期记账" value={String(externalRecurringProfiles.length)} open={activeSection === 'recurring'} onToggle={toggleSection}>
       <section>
         <div className="overflow-hidden rounded-[28px] border border-border bg-white shadow-sm divide-y divide-border">
-          {recurringProfiles.length === 0 ? (
+          {externalRecurringProfiles.length === 0 ? (
             <div className="p-6 text-center text-base text-zinc-400">暂无生效规则</div>
           ) : (
-            recurringProfiles.map((profile) => {
+            externalRecurringProfiles.map((profile) => {
               const category = categories.find((item) => item.id === profile.categoryId);
               return (
                 <div key={profile.id} className="flex items-center justify-between px-5 py-4">

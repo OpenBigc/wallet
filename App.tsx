@@ -1,5 +1,5 @@
 import { resolveAssetTradeQuantity } from './services/assetTradeQuantity';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LayoutDashboard, PieChart, Plus, BarChart3, Settings as SettingsIcon } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -71,6 +71,7 @@ import {
 } from './services/walletStore';
 import { mergeBackupData } from './services/dataBackup';
 import { calculateCashBalance } from './services/cashBalance';
+import { getExternalBills, isExternalBillCategory } from './services/externalBills';
 import { Cloud, getCloudStatus } from './services/cloudSync';
 import { getNativeAccountId } from './services/nativeScope';
 import {
@@ -118,6 +119,11 @@ const App: React.FC = () => {
   const [appSettings, setAppSettings] = useState<AppSettings>(buildDefaultSnapshot().appSettings);
   const [autoBookkeepingSettings, setAutoBookkeepingSettings] = useState<AutoBookkeepingSettings>(defaultAutoBookkeepingSettings());
   const [isInitialized, setIsInitialized] = useState(false);
+  const externalBills = useMemo(() => getExternalBills(transactions, assetTradeRecords), [transactions, assetTradeRecords]);
+  const cashBalance = useMemo(
+    () => calculateCashBalance(transactions, assetTradeRecords, appSettings.cashBalanceSetting),
+    [transactions, assetTradeRecords, appSettings.cashBalanceSetting],
+  );
   const syncingAssetsRef = useRef(false);
   const webAssetRevision = useRef(0);
   const [assetSyncNotice, setAssetSyncNotice] = useState('');
@@ -191,6 +197,7 @@ const App: React.FC = () => {
     let hasUpdates = false;
 
     updatedProfiles.forEach((profile) => {
+      if (!isExternalBillCategory(profile.type, profile.categoryId)) return;
       while (profile.nextDueDate <= today) {
         hasUpdates = true;
         const executionId = 'recurring:' + profile.id + ':' + profile.nextDueDate;
@@ -750,8 +757,8 @@ const App: React.FC = () => {
     }
 
     setPendingEditTransactionId('');
-    void openTransactionDetails(targetTransaction);
-  }, [openTransactionDetails, pendingEditTransactionId, transactions]);
+    if (externalBills.includes(targetTransaction)) void openTransactionDetails(targetTransaction);
+  }, [externalBills, openTransactionDetails, pendingEditTransactionId, transactions]);
 
   useEffect(() => {
     if (!assetSyncNotice) {
@@ -1406,25 +1413,25 @@ const App: React.FC = () => {
       case AppTab.DASHBOARD:
         return (
           <Dashboard
-            transactions={transactions}
+            transactions={externalBills}
             categories={categories}
             onEdit={handleEditRequest}
             onDelete={handleDeleteTransaction}
           />
         );
       case AppTab.STATS:
-        return <Stats transactions={transactions} categories={categories} />;
+        return <Stats transactions={externalBills} categories={categories} />;
       case AppTab.ANALYSIS:
         return (
           <Analysis
-            transactions={transactions}
+            transactions={externalBills}
             expenseAverageMonths={appSettings.expenseAverageMonths}
             assetHoldings={assetHoldings}
             assetQuoteCache={assetQuoteCache}
             assetRecurringPlans={assetRecurringPlans}
             assetPerformanceHistory={assetPerformanceHistory}
             assetTradeRecords={assetTradeRecords}
-            cashBalanceSetting={appSettings.cashBalanceSetting}
+            cashBalance={cashBalance}
             onSetCashBalance={handleSetCashBalance}
             onAddAssetHolding={handleAddAssetHolding}
             onUpdateAssetHolding={handleUpdateAssetHolding}
@@ -1466,7 +1473,7 @@ const App: React.FC = () => {
       default:
         return (
           <Dashboard
-            transactions={transactions}
+            transactions={externalBills}
             categories={categories}
             onEdit={handleEditRequest}
             onDelete={handleDeleteTransaction}
@@ -1556,7 +1563,6 @@ const App: React.FC = () => {
         categories={categories}
         onAddCategory={handleAddCategory}
         editData={editingTransaction}
-        assetTradeRecords={assetTradeRecords}
       />
     </div>
   );

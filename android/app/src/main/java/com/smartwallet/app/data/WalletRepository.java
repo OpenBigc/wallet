@@ -292,7 +292,16 @@ public class WalletRepository {
 
     public JSONArray getCategories() {
         synchronized (lock) {
-            return cloneArray(readStoreLocked().optJSONArray("categories"));
+            JSONArray categories = cloneArray(readStoreLocked().optJSONArray("categories"));
+            JSONArray available = new JSONArray();
+            for (int i = 0; i < categories.length(); i++) {
+                JSONObject category = categories.optJSONObject(i);
+                if (category != null && !("income".equals(category.optString("type")) &&
+                    "investment".equals(category.optString("id")))) {
+                    available.put(category);
+                }
+            }
+            return available;
         }
     }
 

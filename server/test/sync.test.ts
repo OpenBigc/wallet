@@ -36,6 +36,17 @@ test('账单密钥只读取所属账户的有效账单，支持筛选、分页�
   Object.assign(income.value,{date:'2026-09-05',type:'income'});
   const category={kind:'categories',id:'food',value:{id:'food',name:'餐饮',icon:'food',color:'red',type:'expense'}};
   assert.equal((await push(a,[op([tx('earlier'),latest,income,category,tx('deleted')])])).statusCode,200);
+  const assetIncome = tx('old-investment');
+  Object.assign(assetIncome.value, {date:'2026-09-06',type:'income',categoryId:'investment'});
+  const linked = tx('linked-asset');
+  Object.assign(linked.value, {date:'2026-09-06',assetTradeId:'missing-trade'});
+  const duplicate = tx('same-asset-id');
+  Object.assign(duplicate.value, {date:'2026-09-06',type:'income'});
+  const trade = {kind:'assetTradeRecords',id:duplicate.id,value:{
+    id:duplicate.id,holdingId:'historical',assetType:'stock',code:'600000',name:'示例持仓',tradeType:'sell',
+    source:'manual',status:'completed',shares:1,amount:10,price:10,occurredAt:'2026-09-06',createdAt:'2026-09-06',
+  }};
+  assert.equal((await push(a,[op([assetIncome,linked,duplicate,trade],'append')])).statusCode,200);
   assert.equal((await push(a,[op([{kind:'transactions',id:'deleted',value:null}])])).statusCode,200);
   assert.equal((await push(b,[op([tx('other-account')])])).statusCode,200);
   const androidKeyRequest=(method:'POST'|'DELETE')=>app.inject({method,url:'/api/v1'+keyPath,headers:{

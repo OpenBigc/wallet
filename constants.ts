@@ -1,5 +1,5 @@
 import { Category } from './types';
-import { Utensils, Bus, ShoppingBag, Home, Clapperboard, Briefcase, DollarSign, PiggyBank, HeartPulse, GraduationCap, MoreHorizontal, Star, Gift, Coffee, Smartphone } from 'lucide-react';
+import { Utensils, Bus, ShoppingBag, Home, Clapperboard, Briefcase, DollarSign, PiggyBank, HeartPulse, GraduationCap, MoreHorizontal, Star, Gift, Coffee, Smartphone, BadgeDollarSign, HandCoins, ReceiptText, Landmark } from 'lucide-react';
 
 // Using a slightly more muted/sophisticated palette for categories
 export const DEFAULT_CATEGORIES: Category[] = [
@@ -18,7 +18,10 @@ export const DEFAULT_CATEGORIES: Category[] = [
   // Income
   { id: 'salary', name: '工资', icon: 'Briefcase', color: '#000000', type: 'income' }, // Black
   { id: 'bonus', name: '奖金', icon: 'DollarSign', color: '#b45309', type: 'income' }, // Amber 700
-  { id: 'investment', name: '理财', icon: 'PiggyBank', color: '#4338ca', type: 'income' }, // Indigo 700
+  { id: 'side_job', name: '兼职', icon: 'BadgeDollarSign', color: '#15803d', type: 'income' },
+  { id: 'reimbursement', name: '报销', icon: 'ReceiptText', color: '#0369a1', type: 'income' },
+  { id: 'gifts_received', name: '礼金', icon: 'HandCoins', color: '#be185d', type: 'income' },
+  { id: 'subsidy', name: '补贴', icon: 'Landmark', color: '#6d28d9', type: 'income' },
   { id: 'other_inc', name: '其他收入', icon: 'MoreHorizontal', color: '#52525b', type: 'income' }, // Zinc 600
 ];
 
@@ -48,6 +51,10 @@ export const getIconComponent = (iconName: string) => {
     case 'Briefcase': return Briefcase;
     case 'DollarSign': return DollarSign;
     case 'PiggyBank': return PiggyBank;
+    case 'BadgeDollarSign': return BadgeDollarSign;
+    case 'ReceiptText': return ReceiptText;
+    case 'HandCoins': return HandCoins;
+    case 'Landmark': return Landmark;
     case 'HeartPulse': return HeartPulse;
     case 'GraduationCap': return GraduationCap;
     case 'Star': return Star;

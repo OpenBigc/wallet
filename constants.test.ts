@@ -18,6 +18,15 @@ describe('mergeDefaultCategories', () => {
     expect(merged.filter((category) => category.id === 'food')).toHaveLength(1);
   });
 
+  it('adds external income categories and keeps the retired category in older snapshots', () => {
+    const retired: Category = { id: 'investment', name: '理财', icon: 'PiggyBank', color: '#4338ca', type: 'income' };
+    expect(DEFAULT_CATEGORIES.map(category => category.id)).not.toContain(retired.id);
+    const saved = mergeDefaultCategories([retired]);
+    expect(saved).toContainEqual(retired);
+    expect(saved.filter(category => category.type === 'income').map(category => category.name))
+      .toEqual(expect.arrayContaining(['兼职', '报销', '礼金', '补贴']));
+  });
+
   it('returns the full default category set when no stored categories exist', () => {
     expect(mergeDefaultCategories([])).toEqual(DEFAULT_CATEGORIES);
   });

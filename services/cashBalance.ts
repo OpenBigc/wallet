@@ -1,5 +1,6 @@
 import { AssetCurrency, AssetTradeRecord, CashBalanceSetting, Transaction } from '../types';
 import { getAssetCurrency } from './assetEngine';
+import { getExternalBills } from './externalBills';
 
 const timestamp = (value: unknown) =>
   typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) ? Date.parse(value) : Number.NaN;
@@ -11,8 +12,6 @@ export const normalizeCashBalanceSetting = (value: unknown): CashBalanceSetting 
   if (typeof amount !== 'number' || !Number.isFinite(amount) || !Number.isFinite(time)) return undefined;
   return { amount, setAt: new Date(time).toISOString() };
 };
-
-export const assetTradeBillType = (trade: AssetTradeRecord) => trade.tradeType === 'sell' ? 'income' : 'expense';
 
 export const getAssetTradeCashAmount = (trade: AssetTradeRecord) => trade.cashAmount ?? trade.amount;
 
@@ -34,17 +33,13 @@ export const calculateCashBalance = (
   for (const trade of trades.values()) {
     if (!trade.cashVoided && hasSettledAmount(trade) && timestamp(trade.settledAt || trade.createdAt) > cutoff) {
       const amount = getAssetTradeCashAmount(trade);
-      balance[getAssetCurrency(trade)] += assetTradeBillType(trade) === 'income' ? amount : -amount;
+      balance[getAssetCurrency(trade)] += trade.tradeType === 'sell' ? amount : -amount;
     }
   }
 
-  const bills = new Map(transactions.map(transaction => [transaction.id, transaction]));
+  const bills = new Map(getExternalBills(transactions, assetTradeRecords).map(bill => [bill.id, bill]));
   for (const bill of bills.values()) {
     if (!(timestamp(bill.createdAt) > cutoff) || !Number.isFinite(bill.amount)) continue;
-    const trade = trades.get(bill.assetTradeId ?? bill.id);
-    // The trade supplies the cash flow once it has a settled amount.
-    if (trade && (trade.cashVoided || hasSettledAmount(trade)) &&
-        assetTradeBillType(trade) === bill.type) continue;
     balance.CNY += bill.type === 'income' ? bill.amount : -bill.amount;
   }
   return balance;

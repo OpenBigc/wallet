@@ -1,11 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { X, Check, Calendar, Plus, ChevronLeft, Repeat, Pencil, Trash2, Calculator } from 'lucide-react';
-import { AssetTradeRecord, TransactionType, Category, RecurringFrequency, Transaction } from '../types';
+import { TransactionType, Category, RecurringFrequency, Transaction } from '../types';
 import { getIconComponent, COLORS } from '../constants';
 import { v4 as uuidv4 } from 'uuid';
 import CalculatorKeyboard from './CalculatorKeyboard';
-import { getAssetCurrency, toLocalDateKey } from '../services/assetEngine';
-import { assetTradeBillType, getAssetTradeCashAmount } from '../services/cashBalance';
+import { toLocalDateKey } from '../services/assetEngine';
+import { isExternalBillCategory } from '../services/externalBills';
 
 interface AddTransactionProps {
   isOpen: boolean;
@@ -17,7 +17,6 @@ interface AddTransactionProps {
   categories: Category[];
   onAddCategory: (category: Category) => void;
   editData?: Transaction | null;
-  assetTradeRecords: AssetTradeRecord[];
 }
 
 const AddTransaction: React.FC<AddTransactionProps> = ({
@@ -30,14 +29,12 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
   categories,
   onAddCategory,
   editData,
-  assetTradeRecords,
 }) => {
   const [type, setType] = useState<TransactionType>('expense');
   const [amount, setAmount] = useState('');
   const [categoryId, setCategoryId] = useState('');
   const [date, setDate] = useState(() => toLocalDateKey(new Date()));
   const [note, setNote] = useState('');
-  const [assetTradeId, setAssetTradeId] = useState('');
   const draftId = useRef('');
   const saving = useRef(false);
   
@@ -57,14 +54,12 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
       setCategoryId(editData.categoryId);
       setDate(editData.date);
       setNote(editData.note || '');
-      setAssetTradeId(editData.assetTradeId ?? '');
       setIsRecurring(false);
       setShowCategoryError(false);
     } else if (isOpen) {
       setAmount('');
       setNote('');
       setDate(toLocalDateKey(new Date()));
-      setAssetTradeId('');
       draftId.current = uuidv4();
       setCategoryId('');
       setIsRecurring(false);
@@ -74,12 +69,12 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
 
   if (!isOpen) return null;
 
-  const availableTrades = assetTradeRecords.filter(trade => !trade.cashVoided && assetTradeBillType(trade) === type);
+  const filteredCategories = categories.filter(category => category.type === type && isExternalBillCategory(type, category.id));
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!amount || saving.current) return;
 
-    if (!categoryId) {
+    if (!filteredCategories.some(category => category.id === categoryId)) {
       setShowCategoryError(true);
       const categoryGrid = document.querySelector('[data-category-grid]') as HTMLDivElement;
       if (categoryGrid) {
@@ -89,7 +84,7 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
     }
 
     const numAmount = parseFloat(amount);
-    const data = { amount: numAmount, type, categoryId, date, note, assetTradeId: assetTradeId || undefined };
+    const data = { amount: numAmount, type, categoryId, date, note };
     saving.current = true;
     try {
       if (editData && onUpdate) {
@@ -129,8 +124,6 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
     }
   };
 
-  const filteredCategories = categories.filter(c => c.type === type);
-
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-zinc-900/40 backdrop-blur-sm animate-fade-in">
       <div className="bg-white w-full max-w-md h-[95vh] sm:h-auto sm:rounded-3xl rounded-t-3xl shadow-2xl flex flex-col animate-slide-up overflow-hidden">
@@ -143,7 +136,7 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
             <div className="flex bg-surface p-1 rounded-xl border border-border">
                <button
                   type="button"
-                  onClick={() => { if (type !== 'expense') setAssetTradeId(''); setType('expense'); }}
+                  onClick={() => setType('expense')}
                   className={`px-6 py-2 text-sm font-bold rounded-lg transition-all ${
                     type === 'expense' ? 'bg-primary text-white' : 'text-secondary hover:text-primary'
                   }`}
@@ -152,7 +145,7 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
                </button>
                <button
                   type="button"
-                  onClick={() => { if (type !== 'income') setAssetTradeId(''); setType('income'); }}
+                  onClick={() => setType('income')}
                   className={`px-6 py-2 text-sm font-bold rounded-lg transition-all ${
                     type === 'income' ? 'bg-primary text-white' : 'text-secondary hover:text-primary'
                   }`}
@@ -299,21 +292,6 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
                       />
                   </div>
                </div>
-
-               {!isRecurring && (availableTrades.length > 0 || assetTradeId) && (
-                 <label className="block">
-                   <span className="mb-2 block text-xs text-secondary">关联持仓交易</span>
-                   <select value={assetTradeId} onChange={(event) => setAssetTradeId(event.target.value)} className="h-12 w-full rounded-xl border border-border bg-surface px-4 text-sm">
-                     <option value="">无</option>
-                     {assetTradeId && !availableTrades.some(trade => trade.id === assetTradeId) && <option value={assetTradeId}>交易已移除</option>}
-                     {availableTrades.map(trade => (
-                       <option key={trade.id} value={trade.id}>
-                         {trade.name || trade.code} · {trade.occurredAt.slice(0, 10)} · {trade.status === 'pending' ? '待成交' : `${getAssetCurrency(trade) === 'USD' ? '$' : '¥'}${getAssetTradeCashAmount(trade).toFixed(2)}`}
-                       </option>
-                     ))}
-                   </select>
-                 </label>
-               )}
 
                {!editData && (
                  <div className="flex items-center justify-between bg-surface p-4 rounded-2xl border border-border">

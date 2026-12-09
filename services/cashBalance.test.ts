@@ -52,15 +52,16 @@ describe('现金余额', () => {
     expect(cny([], [buy, recurring, completed, completed])).toBe(-46.5);
   });
 
-  it('同编号或已关联的账单与成交只计一次，取消关联后按两笔处理', () => {
+  it('旧的资产账单与理财收入留在历史数据中，现金只计资产交易本身', () => {
     const buy = trade('buy', 30);
     const linked = { ...bill('receipt', 31), assetTradeId: buy.id };
     expect(cny([bill('buy', 30), linked], [buy])).toBe(-30);
-    expect(cny([linked], [{ ...buy, status: 'pending' }])).toBe(-31);
-    expect(cny([linked], [])).toBe(-31);
+    expect(cny([linked], [{ ...buy, status: 'pending' }])).toBe(0);
+    expect(cny([linked], [])).toBe(0);
     expect(cny([linked], [{ ...buy, createdAt: before }])).toBe(0);
     expect(cny([{ ...linked, assetTradeId: undefined }], [buy])).toBe(-61);
     expect(cny([bill('duplicate', 3), bill('duplicate', 3)], [])).toBe(-3);
+    expect(cny([{ ...bill('legacy-investment', 80, 'income'), categoryId: 'investment' }], [])).toBe(0);
   });
 
   it('更正或删除持仓交易后立即调整现金，保留去重关联', () => {

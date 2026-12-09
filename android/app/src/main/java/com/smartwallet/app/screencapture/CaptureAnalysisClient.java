@@ -321,6 +321,8 @@ public class CaptureAnalysisClient {
         String bookkeepingPrompt = buildPrompt(categories, llmConfig);
         return "先判断这张截图是支付/收款/订单类记账截图，还是股票/基金持仓截图。\n" +
             "记账类截图返回 {\"kind\":\"bookkeeping\",...记账字段}；持仓类截图返回 {\"kind\":\"asset\",...持仓字段}。\n" +
+            "记账只记录外部收支。股票、基金和理财的买卖、赎回、分红和浮动盈亏属于资产记录。有持仓明细时按资产处理。\n" +
+            "只有资产交易回执或收益时，返回 {\"kind\":\"bookkeeping\",\"amount\":0,\"categoryId\":\"\",\"note\":\"资产交易\"}。\n" +
             "无法确定时默认按记账处理，kind 写 bookkeeping。\n\n" +
             "【kind=bookkeeping 时】\n" + bookkeepingPrompt + "\n\n" +
             "【kind=asset 时】\n" + AssetScreenshotAnalysisClient.PROMPT + "\n\n" +

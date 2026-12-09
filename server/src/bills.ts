@@ -90,6 +90,12 @@ export function registerBills(
       LEFT JOIN records category ON category.user_id=bill.user_id AND category.kind='categories'
         AND category.id=bill.value->>'categoryId'
       WHERE bill.user_id=$1 AND bill.kind='transactions' AND bill.value IS NOT NULL
+        AND NOT (bill.value->>'type' = 'income' AND bill.value->>'categoryId' = 'investment')
+        AND COALESCE(bill.value->>'assetTradeId', '') = ''
+        AND NOT EXISTS (
+          SELECT 1 FROM records trade WHERE trade.user_id=bill.user_id
+            AND trade.kind='assetTradeRecords' AND trade.id=bill.id AND trade.value IS NOT NULL
+        )
         AND ($2::text IS NULL OR left(bill.value->>'date', 10) >= $2)
         AND ($3::text IS NULL OR left(bill.value->>'date', 10) <= $3)
         AND ($4::text IS NULL OR bill.value->>'type' = $4)

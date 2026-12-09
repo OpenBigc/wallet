@@ -72,7 +72,12 @@ public class WalletDefaultsTest {
 
         assertTrue(containsCategory(mergedCategories, "daily_use"));
         assertTrue(containsCategory(mergedCategories, "sports"));
-        assertEquals(14, mergedCategories.length());
+        assertTrue(containsCategory(mergedCategories, "side_job"));
+        assertTrue(containsCategory(mergedCategories, "reimbursement"));
+        assertTrue(containsCategory(mergedCategories, "gifts_received"));
+        assertTrue(containsCategory(mergedCategories, "subsidy"));
+        assertFalse(containsCategory(mergedCategories, "investment"));
+        assertEquals(17, mergedCategories.length());
     }
 
     @Test

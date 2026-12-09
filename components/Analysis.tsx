@@ -23,7 +23,6 @@ import {
   AssetRecurringPlan,
   AssetTradeRecord,
   AssetType,
-  CashBalanceSetting,
   Transaction,
 } from '../types';
 import {
@@ -43,7 +42,7 @@ import {
   mergeAssetHoldingDistribution,
   normalizeAssetCode,
 } from '../services/assetEngine';
-import { calculateCashBalance, getAssetTradeCashAmount } from '../services/cashBalance';
+import { getAssetTradeCashAmount } from '../services/cashBalance';
 import { calculateWealthFreedom } from '../services/wealthFreedom';
 
 interface AnalysisProps {
@@ -54,7 +53,7 @@ interface AnalysisProps {
   assetRecurringPlans: AssetRecurringPlan[];
   assetPerformanceHistory: AssetPerformanceSnapshot[];
   assetTradeRecords: AssetTradeRecord[];
-  cashBalanceSetting?: CashBalanceSetting;
+  cashBalance: Record<AssetCurrency, number> | null;
   onSetCashBalance: (amount: number) => Promise<void>;
   onAddAssetHolding: (holding: Omit<AssetHolding, 'id' | 'createdAt' | 'updatedAt'>) => Promise<void> | void;
   onUpdateAssetHolding: (
@@ -161,7 +160,7 @@ const Analysis: React.FC<AnalysisProps> = ({
   assetRecurringPlans,
   assetPerformanceHistory,
   assetTradeRecords,
-  cashBalanceSetting,
+  cashBalance: cash,
   onSetCashBalance,
   onAddAssetHolding,
   onUpdateAssetHolding,
@@ -203,10 +202,6 @@ const Analysis: React.FC<AnalysisProps> = ({
   const usdCnyRate = useMemo(() => getUsdCnyRate(assetQuoteCache), [assetQuoteCache]);
   const cnyPositions = useMemo(() => convertAssetPositionsToCny(positions, usdCnyRate), [positions, usdCnyRate]);
   const summary = useMemo(() => buildAssetSummary(cnyPositions), [cnyPositions]);
-  const cash = useMemo(
-    () => calculateCashBalance(transactions, assetTradeRecords, cashBalanceSetting),
-    [transactions, assetTradeRecords, cashBalanceSetting],
-  );
   const cashValue = cash ? cash.CNY + cash.USD * usdCnyRate : null;
   const totalAssets = summary.totalMarketValue + (cashValue ?? 0);
   const freedom = useMemo(

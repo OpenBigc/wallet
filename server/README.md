@@ -82,7 +82,7 @@ Invoke-RestMethod 'https://wallet.kaida.sbs/api/v1/bills?from=2026-09-01&to=2026
 | `limit` | 每页 1 至 100 条，默认 50 条 |
 | `cursor` | 上一页的 `nextCursor`，继续使用原筛选条件 |
 
-返回 `bills` 和 `nextCursor`。账单按日期倒序排列，同日按记录 ID 倒序排列。`nextCursor` 为 `null` 表示已到最后一页。每条账单包含 `id`、`amount`、`type`、`date`、`note`、`categoryId`、`categoryName` 和 `merchantName`，分类或商户名称缺失时为 `null`。查询只读，已删除账单会被排除。
+返回 `bills` 和 `nextCursor`。账单按日期倒序排列，同日按记录 ID 倒序排列。`nextCursor` 为 `null` 表示已到最后一页。每条账单包含 `id`、`amount`、`type`、`date`、`note`、`categoryId`、`categoryName` 和 `merchantName`，分类或商户名称缺失时为 `null`。查询只返回有效的外部收支账单。资产交易和旧版理财账单保留在原始账本中。
 
 ## 备份和还原
 

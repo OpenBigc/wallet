@@ -174,7 +174,10 @@ public final class WalletDefaults {
         categories.put(category("other_exp", "其他支出", "MoreHorizontal", "#71717a", "expense"));
         categories.put(category("salary", "工资", "Briefcase", "#000000", "income"));
         categories.put(category("bonus", "奖金", "DollarSign", "#b45309", "income"));
-        categories.put(category("investment", "理财", "PiggyBank", "#4338ca", "income"));
+        categories.put(category("side_job", "兼职", "BadgeDollarSign", "#15803d", "income"));
+        categories.put(category("reimbursement", "报销", "ReceiptText", "#0369a1", "income"));
+        categories.put(category("gifts_received", "礼金", "HandCoins", "#be185d", "income"));
+        categories.put(category("subsidy", "补贴", "Landmark", "#6d28d9", "income"));
         categories.put(category("other_inc", "其他收入", "MoreHorizontal", "#52525b", "income"));
         return categories;
     }
