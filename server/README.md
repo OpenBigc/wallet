@@ -44,7 +44,7 @@
 
 ## 协议
 
-全部业务接口位于 /api/v1，账户和账本接口除注册、登录及刷新外需要 Bearer 登录令牌。更新和行情接口公开提供。用户 ID 从会话确定，不接受客户端指定数据归属。
+业务接口位于 /api/v1。账户管理与同步使用 Bearer 登录令牌，账单查询使用独立账单密钥。注册、登录、刷新、更新和行情接口公开提供。服务端根据凭据确定数据归属。
 
 | 接口 | 用途 |
 | --- | --- |
@@ -54,6 +54,8 @@
 | POST /sync/push | deviceId、epoch、operations |
 | GET /sync/pull?cursor=0&epoch=1 | 分页返回 changes、nextCursor、epoch、hasMore |
 | POST /backup/restore | id、epoch、revision、data |
+| GET、POST、DELETE /bill-api-key | 查看密钥状态、生成或更换密钥、撤销密钥 |
+| GET /bills | 使用账单密钥查询已同步的收支账单 |
 | GET /health | 数据库连通性与协议版本 |
 
 每个操作包含 id、mode 和 changes。mode 为 mutate、append 或 seed；changes 包含 kind、id、value，删除使用 null，fields 表示设备实际修改的字段。seed/append 将导入持仓视为基线，mutate 中的新交易或待结算交易完成时原子更新当前持仓。
@@ -61,6 +63,26 @@
 操作按账户行锁串行提交，revision 由服务器递增。重复操作编号及相同请求只确认一次；同编号不同内容返回 409。恢复操作同时校验 epoch/revision，并创建加密副本、递增 epoch。旧设备收到 EPOCH_CHANGED 后停止自动上传。
 
 records 保存当前记录及删除标记；所有账本表启用强制 RLS。服务数据库角色没有超级用户或 BYPASSRLS 权限。模型配置在 records 中整体加密，恢复副本整体加密，operations 仅保存摘要而不保存明文请求。
+
+### 账单查询
+
+在 Android 应用的「设置 → 云端账户 → 账单 API 密钥」中生成、查看和复制完整密钥。每个账户同时有一把有效密钥。更换、撤销、修改或重置账户密码会使当前密钥失效。服务端加密保存密钥，并使用 SHA-256 摘要验证账单请求。曾只保存摘要的旧密钥可以继续查询账单，更换后可以查看完整密钥。
+
+在 AI 工具的密钥配置中保存账单密钥，用 HTTPS 请求并将密钥放入 `Authorization` 请求头。例如，使用已设置的 `WALLET_BILL_KEY` 查询 9 月支出：
+
+```powershell
+Invoke-RestMethod 'https://wallet.kaida.sbs/api/v1/bills?from=2026-09-01&to=2026-09-30&type=expense' `
+  -Headers @{ Authorization = "Bearer $env:WALLET_BILL_KEY" }
+```
+
+| 可选参数 | 说明 |
+| --- | --- |
+| `from`、`to` | 账单记录中的日期，格式为 `YYYY-MM-DD`，含边界 |
+| `type` | `expense` 为支出，`income` 为收入 |
+| `limit` | 每页 1 至 100 条，默认 50 条 |
+| `cursor` | 上一页的 `nextCursor`，继续使用原筛选条件 |
+
+返回 `bills` 和 `nextCursor`。账单按日期倒序排列，同日按记录 ID 倒序排列。`nextCursor` 为 `null` 表示已到最后一页。每条账单包含 `id`、`amount`、`type`、`date`、`note`、`categoryId`、`categoryName` 和 `merchantName`，分类或商户名称缺失时为 `null`。查询只读，已删除账单会被排除。
 
 ## 备份和还原
 

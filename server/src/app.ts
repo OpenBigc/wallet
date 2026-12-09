@@ -9,6 +9,7 @@ import { pushSchema,validateBackup,HttpError } from './protocol.js';
 import { Wallet } from './sync.js';
 import { createUsdCnyRateProvider } from './exchangeRate.js';
 import { registerAppUpdates } from './appUpdates.js';
+import { registerBills } from './bills.js';
 
 const credentials=z.object({username:z.string().trim().min(3).max(40).regex(/^[a-zA-Z0-9_\-\u4e00-\u9fff]+$/).transform(v=>v.toLowerCase()),
   password:z.string().min(8).max(128)}).strict();
@@ -42,6 +43,7 @@ export function buildApp(pool:pg.Pool,masterKey:string) {
     process.stderr.write('请求失败: '+String((error as any).code ?? (error as any).name)+'\n');
     return reply.code(500).send({message:'服务暂时不可用'});
   });
+  registerBills(app,pool,secrets,authenticate);
   app.get('/health',async()=>{await pool.query('SELECT 1');return {ok:true,protocolVersion:1};});
   app.get('/api/v1/market/exchange-rate',async req=>{
     z.object({base:z.literal('USD').default('USD'),quote:z.literal('CNY').default('CNY')}).strict().parse(req.query);
@@ -86,6 +88,7 @@ export function buildApp(pool:pg.Pool,masterKey:string) {
     await transaction(pool,session.user_id,async db=>{
       await db.query('UPDATE users SET password_hash=$2 WHERE id=$1',[session.user_id,encoded]);
       await db.query('DELETE FROM sessions WHERE user_id=$1',[session.user_id]);
+      await db.query('DELETE FROM bill_api_keys WHERE user_id=$1',[session.user_id]);
     });
     return newSession(session.user_id,session.username);
   });

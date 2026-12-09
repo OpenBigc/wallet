@@ -22,6 +22,87 @@ const tx=(id:string,amount=10)=>({kind:'transactions',id,value:{id,amount,type:'
 const op=(changes:any[],mode='mutate',id=randomUUID())=>({id,mode,changes});
 const push=(u:any,operations:any[],epoch=1)=>call(u,'POST','/sync/push',{deviceId:'test-device',epoch,operations});
 
+test('账单密钥只读取所属账户的有效账单，支持筛选、分页、更换和撤销',async()=>{
+  const a=await account(),b=await account();
+  const keyPath='/bill-api-key';
+  const query=(key:string,path='/bills')=>call({accessToken:key},'GET',path);
+  assert.deepEqual((await call(a,'GET',keyPath)).json(),{active:false});
+  assert.equal((await query(a.accessToken)).statusCode,401);
+  assert.equal((await app.inject({method:'GET',url:'/api/v1/bills'})).statusCode,401);
+
+  const latest=tx('latest',18);
+  Object.assign(latest.value,{date:'2026-09-05T23:50:00+08:00',merchantName:'示例商户',pickupCode:'private-code'});
+  const income=tx('income',30);
+  Object.assign(income.value,{date:'2026-09-05',type:'income'});
+  const category={kind:'categories',id:'food',value:{id:'food',name:'餐饮',icon:'food',color:'red',type:'expense'}};
+  assert.equal((await push(a,[op([tx('earlier'),latest,income,category,tx('deleted')])])).statusCode,200);
+  assert.equal((await push(a,[op([{kind:'transactions',id:'deleted',value:null}])])).statusCode,200);
+  assert.equal((await push(b,[op([tx('other-account')])])).statusCode,200);
+  const androidKeyRequest=(method:'POST'|'DELETE')=>app.inject({method,url:'/api/v1'+keyPath,headers:{
+    authorization:'Bearer '+a.accessToken,
+    'content-type':'application/x-www-form-urlencoded',
+    'content-length':'0',
+  }});
+  const issued=await androidKeyRequest('POST');
+  assert.equal(issued.statusCode,200,issued.body);
+  const {key}=issued.json();
+  assert.match(key,/^wkb_[A-Za-z0-9_-]{43}$/);
+  const reopened=await call(a,'GET',keyPath);
+  assert.deepEqual(reopened.json(),{active:true,key});
+  assert.equal(reopened.headers['cache-control'],'no-store');
+  assert.deepEqual((await call(b,'GET',keyPath)).json(),{active:false});
+  const stored=(await pool.query('SELECT key_hash,encrypted_key FROM bill_api_keys WHERE user_id=$1',[a.user.id])).rows[0];
+  assert.match(stored.key_hash,/^[a-f0-9]{64}$/);
+  assert.ok(stored.encrypted_key);
+  assert.ok(!stored.encrypted_key.includes(key));
+
+  const page=await query(key,'/bills?limit=1');
+  assert.equal(page.statusCode,200,page.body);
+  assert.equal(page.headers['cache-control'],'no-store');
+  assert.deepEqual(page.json().bills,[{id:'latest',amount:18,type:'expense',date:latest.value.date,note:'',categoryId:'food',
+    categoryName:'餐饮',merchantName:'示例商户'}]);
+  const next=await query(key,'/bills?cursor='+page.json().nextCursor);
+  assert.deepEqual(next.json().bills.map((bill:any)=>bill.id),['income','earlier']);
+  assert.equal(next.json().nextCursor,null);
+  const filtered=await query(key,'/bills?from=2026-09-05&to=2026-09-05&type=income');
+  assert.deepEqual(filtered.json().bills.map((bill:any)=>bill.id),['income']);
+  for(const invalid of ['?from=2026-09-31','?from=2026-09-05&to=2026-09-04','?limit=101','?cursor=broken','?userId='+b.user.id]) {
+    assert.equal((await query(key,'/bills'+invalid)).statusCode,400);
+  }
+  assert.equal((await query(key,'/sync/pull')).statusCode,401);
+  assert.equal((await query(key,keyPath)).statusCode,401);
+  assert.equal((await call({accessToken:key},'POST',keyPath)).statusCode,401);
+  assert.equal((await call({accessToken:key},'POST','/sync/push',{deviceId:'test-device',epoch:1,operations:[]})).statusCode,401);
+
+  await pool.query('UPDATE bill_api_keys SET encrypted_key=NULL WHERE user_id=$1',[a.user.id]);
+  assert.deepEqual((await call(a,'GET',keyPath)).json(),{active:true});
+  assert.equal((await query(key)).statusCode,200);
+
+  const replacement=(await call(a,'POST',keyPath)).json().key;
+  assert.notEqual(replacement,key);
+  assert.deepEqual((await call(a,'GET',keyPath)).json(),{active:true,key:replacement});
+  assert.equal((await query(key)).statusCode,401);
+  assert.equal((await query(replacement)).statusCode,200);
+  const revoked=await androidKeyRequest('DELETE');
+  assert.equal(revoked.statusCode,200,revoked.body);
+  assert.deepEqual(revoked.json(),{active:false});
+  assert.equal((await query(replacement)).statusCode,401);
+  const resetKey=(await call(a,'POST',keyPath)).json().key;
+  const changed=await call(a,'POST','/auth/password',{currentPassword:'test-password-1234',newPassword:'new-test-password-1234'});
+  assert.equal(changed.statusCode,200);
+  assert.equal((await query(resetKey)).statusCode,401);
+  assert.deepEqual((await call(changed.json(),'GET',keyPath)).json(),{active:false});
+
+  const [concurrentKey,concurrentPassword]=await Promise.all([
+    call(changed.json(),'POST',keyPath),
+    call(changed.json(),'POST','/auth/password',{currentPassword:'new-test-password-1234',newPassword:'final-test-password-1234'}),
+  ]);
+  assert.equal(concurrentPassword.statusCode,200);
+  if(concurrentKey.statusCode===200) assert.equal((await query(concurrentKey.json().key)).statusCode,401);
+  else assert.equal(concurrentKey.statusCode,401);
+  assert.deepEqual((await call(concurrentPassword.json(),'GET',keyPath)).json(),{active:false});
+});
+
 test('独立账户、RLS、非法用户参数与密钥加密',async()=>{
   const a=await account(),b=await account();
   assert.equal((await push(a,[op([tx('a')])])).statusCode,200);

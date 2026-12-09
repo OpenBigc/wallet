@@ -3,6 +3,7 @@ import { Cloud as CloudIcon, RefreshCcw } from 'lucide-react';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Cloud, getCloudStatus, cloudStatusText, type CloudStatus } from '../services/cloudSync';
 import { buildBackupPayload } from '../services/dataBackup';
+import BillApiKey from './BillApiKey';
 
 const inputClass='w-full rounded-xl border border-border bg-surface px-4 py-3 text-sm outline-none focus:border-primary';
 export default function CloudAccount({ embedded = false }: { embedded?: boolean }) {
@@ -14,6 +15,7 @@ export default function CloudAccount({ embedded = false }: { embedded?: boolean 
   const [nextPassword,setNextPassword]=useState('');
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
+  const [billKeyVersion,setBillKeyVersion]=useState(0);
   const refresh=async()=>setStatus(await getCloudStatus());
   useEffect(()=>{
     let disposed=false;
@@ -27,8 +29,10 @@ export default function CloudAccount({ embedded = false }: { embedded?: boolean 
     finally{setBusy(false);}
   };
   const submit=()=>run(async()=>{
-    if(mode==='password')await Cloud.changePassword({currentPassword:password,newPassword:nextPassword});
-    else {
+    if(mode==='password') {
+      await Cloud.changePassword({currentPassword:password,newPassword:nextPassword});
+      setBillKeyVersion(version=>version+1);
+    } else {
       const current=await getCloudStatus();
       let migrateLocal=false;
       if(current.hasLocalData) {
@@ -76,6 +80,9 @@ export default function CloudAccount({ embedded = false }: { embedded?: boolean 
         {mode==='password'&&<input aria-label="新密码" placeholder="新密码" type="password" value={nextPassword} onChange={e=>setNextPassword(e.target.value)} autoComplete="new-password" required minLength={8} maxLength={128} className={inputClass}/>}
         <button disabled={busy} type="submit" className="w-full rounded-xl bg-primary py-3 text-sm font-semibold text-white disabled:opacity-40">{busy?'处理中':mode==='register'?'注册':mode==='password'?'保存':'登录'}</button>
       </form>}
+      {status?.loggedIn && <React.Fragment key={`${status.accountId}:${billKeyVersion}`}>
+        <BillApiKey accountId={status.accountId} disabled={busy} />
+      </React.Fragment>}
     </div>
   </section>;
 }

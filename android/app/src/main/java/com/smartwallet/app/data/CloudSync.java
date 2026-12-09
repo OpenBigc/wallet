@@ -128,6 +128,14 @@ public final class CloudSync {
             data.secure.session(account,request(account,"POST","/auth/password",body));
         }
     }
+    public JSONObject billApiKey(String account,String method) throws Exception {
+        synchronized(NETWORK_LOCK) {
+            if(!account.equals(data.activeAccount())||account.equals(WalletDatabase.LOCAL_ACCOUNT)) {
+                throw new IOException("请重新登录");
+            }
+            return request(account,method,"/bill-api-key",null);
+        }
+    }
     public void sync(String account) throws Exception {
         synchronized(NETWORK_LOCK) {
             if(account.equals(WalletDatabase.LOCAL_ACCOUNT)||!account.equals(data.activeAccount())||data.secure.session(account)==null)return;

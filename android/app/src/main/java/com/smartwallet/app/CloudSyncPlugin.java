@@ -1,4 +1,8 @@
 package com.smartwallet.app;
+import android.content.ClipData;
+import android.content.ClipDescription;
+import android.content.ClipboardManager;
+import android.os.PersistableBundle;
 import com.getcapacitor.*;
 import com.getcapacitor.annotation.CapacitorPlugin;
 import com.smartwallet.app.data.*;
@@ -41,6 +45,31 @@ public final class CloudSyncPlugin extends Plugin {
     @PluginMethod public void changePassword(PluginCall call){run(call,()->{
         cloud().password(call.getString("currentPassword",""),call.getString("newPassword",""));return cloud().status();
     });}
+    @PluginMethod public void getBillApiKeyStatus(PluginCall call){
+        run(call,()->cloud().billApiKey(call.getString("accountId",""),"GET"));
+    }
+    @PluginMethod public void generateBillApiKey(PluginCall call){
+        run(call,()->cloud().billApiKey(call.getString("accountId",""),"POST"));
+    }
+    @PluginMethod public void revokeBillApiKey(PluginCall call){
+        run(call,()->cloud().billApiKey(call.getString("accountId",""),"DELETE"));
+    }
+    @PluginMethod public void copyBillApiKey(PluginCall call){
+        String key=call.getString("key","");
+        if(!key.matches("wkb_[A-Za-z0-9_-]{43}")
+            || !WalletDatabase.get(getContext()).activeAccount().equals(call.getString("accountId",""))) {
+            call.reject("密钥无效");
+            return;
+        }
+        ClipboardManager clipboard=getContext().getSystemService(ClipboardManager.class);
+        if(clipboard==null){call.reject("无法访问剪贴板");return;}
+        ClipData clip=ClipData.newPlainText("账单 API 密钥",key);
+        PersistableBundle extras=new PersistableBundle();
+        extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true);
+        clip.getDescription().setExtras(extras);
+        clipboard.setPrimaryClip(clip);
+        call.resolve();
+    }
     @PluginMethod public void prepareRestore(PluginCall call){run(call,()->cloud().prepareRestore());}
     @PluginMethod public void restore(PluginCall call){run(call,()->{
         cloud().restore(call.getObject("ticket"),call.getObject("data"));return cloud().status();

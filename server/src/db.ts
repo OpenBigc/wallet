@@ -12,6 +12,11 @@ CREATE TABLE IF NOT EXISTS sessions (
  access_hash text UNIQUE NOT NULL, refresh_hash text UNIQUE NOT NULL,
  access_expires timestamptz NOT NULL, refresh_expires timestamptz NOT NULL
 );
+CREATE TABLE IF NOT EXISTS bill_api_keys (
+ user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ key_hash text UNIQUE NOT NULL, encrypted_key text
+);
+ALTER TABLE bill_api_keys ADD COLUMN IF NOT EXISTS encrypted_key text;
 CREATE TABLE IF NOT EXISTS wallets (
  user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
  epoch bigint NOT NULL DEFAULT 1, revision bigint NOT NULL DEFAULT 0
@@ -22,6 +27,8 @@ CREATE TABLE IF NOT EXISTS records (
  PRIMARY KEY(user_id,kind,id)
 );
 CREATE INDEX IF NOT EXISTS records_revision ON records(user_id,revision);
+CREATE INDEX IF NOT EXISTS records_bill_date ON records(user_id, left(value->>'date', 10), id)
+ WHERE kind='transactions' AND value IS NOT NULL;
 CREATE TABLE IF NOT EXISTS operations (
  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  epoch bigint NOT NULL, id text NOT NULL, digest text NOT NULL,
