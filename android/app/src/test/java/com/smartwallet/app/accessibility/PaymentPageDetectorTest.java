@@ -16,6 +16,19 @@ public class PaymentPageDetectorTest {
     }
 
     @Test
+    public void detectsWechatPaymentSuccessWithEnglishLabels() {
+        assertTrue(PaymentPageDetector.isPaymentSuccessPage(Arrays.asList("Payment successful", "¥32.50", "Done")));
+    }
+
+    @Test
+    public void rejectsWechatPaymentCodeAndHelpTextWithEnglishLabels() {
+        assertFalse(PaymentPageDetector.isPaymentSuccessPage(Arrays.asList("Money", "Payment Code", "¥32.50", "Done")));
+        assertFalse(
+            PaymentPageDetector.isPaymentSuccessPage(Arrays.asList("Payment successful receipts", "¥32.50", "Done"))
+        );
+    }
+
+    @Test
     public void detectsAlipaySuccessPageWithCurrencyAmount() {
         assertTrue(PaymentPageDetector.isPaymentSuccessPage(Arrays.asList("支付成功", "￥1,299.00", "某某超市", "完 成")));
     }

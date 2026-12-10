@@ -3,6 +3,7 @@ package com.smartwallet.app.accessibility;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 /**
@@ -11,7 +12,7 @@ import java.util.regex.Pattern;
  */
 public final class PaymentPageDetector {
 
-    private static final List<String> DONE_ACTIONS = Arrays.asList("完成", "返回商家");
+    private static final List<String> DONE_ACTIONS = Arrays.asList("完成", "返回商家", "done");
     private static final List<String> EXCLUDED_MARKERS = Arrays.asList(
         "账单详情",
         "当前状态",
@@ -23,7 +24,10 @@ public final class PaymentPageDetector {
     private static final String CURRENCY_AMOUNT_FORMAT = "[¥￥]-?\\d[\\d,]*(?:\\.\\d{1,2})?";
     private static final Pattern CURRENCY_AMOUNT = Pattern.compile(CURRENCY_AMOUNT_FORMAT);
     private static final Pattern PLAIN_AMOUNT = Pattern.compile("^-?\\d[\\d,]*\\.\\d{2}$");
-    private static final Pattern SUCCESS_TITLE = Pattern.compile("(?:支付成功|付款成功|转账成功)(?:" + CURRENCY_AMOUNT_FORMAT + ")?");
+    private static final Pattern SUCCESS_TITLE = Pattern.compile(
+        "(?:支付成功|付款成功|转账成功|paymentsuccessful)(?:" + CURRENCY_AMOUNT_FORMAT + ")?",
+        Pattern.CASE_INSENSITIVE
+    );
     private static final Pattern PENDING_PAYMENT = Pattern.compile(
         "(?:(?:确认|立即|去|等待|待)(?:支付|付款)|支付中|付款中)(?:" + CURRENCY_AMOUNT_FORMAT + ")?"
     );
@@ -35,7 +39,7 @@ public final class PaymentPageDetector {
     }
 
     public static boolean isDoneAction(String text) {
-        return DONE_ACTIONS.contains(normalize(text));
+        return DONE_ACTIONS.contains(normalize(text).toLowerCase(Locale.ROOT));
     }
 
     public static boolean isAmount(String text) {
