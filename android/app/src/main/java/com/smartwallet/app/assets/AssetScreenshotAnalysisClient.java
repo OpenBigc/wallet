@@ -9,6 +9,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
+import java.util.Locale;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -18,7 +19,8 @@ public class AssetScreenshotAnalysisClient {
         "你正在分析一张股票或基金持仓截图。\n" +
         "识别 A 股、美股、场内 ETF 和场外公募基金。\n" +
         "请提取每个持仓的代码、名称、类型、份额、总成本、单位成本、市值、持仓收益和收益率。\n" +
-        "股票 assetType=stock，基金 assetType=fund。美股代码保留大写字母和点，market=us，currency=USD；A 股 market=sh 或 sz，基金 market=fund，currency=CNY。\n" +
+        "股票和场内 ETF 使用 assetType=stock。美股和美国上市 ETF 的代码保留大写字母和点，market=us，currency=USD；沪深上市证券使用 market=sh 或 sz，currency=CNY。\n" +
+        "场外公募基金使用 assetType=fund、market=fund、currency=CNY。\n" +
         "持仓金额、基金资产、总金额是市值 marketValue。\n" +
         "平均成本、单位成本是 unitCost。小数形态的“持仓成本”通常也是 unitCost，禁止直接当总成本。\n" +
         "金额形态且明确表示投入本金/持仓总成本的“持仓成本”才是 totalCost。\n" +
@@ -137,15 +139,14 @@ public class AssetScreenshotAnalysisClient {
             if (raw == null) {
                 continue;
             }
-            String assetType = "fund".equals(raw.optString("assetType", "")) ? "fund" : "stock";
             String rawCode = raw.optString("code", "");
-            String market = normalizeMarket(assetType, rawCode, raw.optString("market", ""));
+            String market = normalizeMarket(raw.optString("assetType", ""), rawCode, raw.optString("market", ""));
             String code = normalizeCode(rawCode, market);
             if (code.isEmpty()) {
                 continue;
             }
             JSONObject holding = new JSONObject();
-            safePut(holding, "assetType", assetType);
+            safePut(holding, "assetType", "fund".equals(market) ? "fund" : "stock");
             safePut(holding, "code", code);
             safePut(holding, "market", market);
             safePut(holding, "currency", "us".equals(market) ? "USD" : "CNY");
@@ -246,7 +247,7 @@ public class AssetScreenshotAnalysisClient {
 
     private String normalizeCode(String code, String market) {
         if ("us".equals(market)) {
-            String normalized = code == null ? "" : code.trim().toUpperCase(java.util.Locale.US);
+            String normalized = code == null ? "" : code.trim().toUpperCase(Locale.US);
             normalized = normalized.replaceFirst("^(NASDAQ|NYSE|AMEX|US)\\s*:", "");
             normalized = normalized.replace('-', '.').replace('/', '.').replaceAll("[^A-Z0-9.]", "");
             normalized = normalized.replaceAll("\\.{2,}", ".").replaceAll("^\\.+|\\.+$", "");
@@ -257,14 +258,15 @@ public class AssetScreenshotAnalysisClient {
     }
 
     private String normalizeMarket(String assetType, String code, String market) {
+        String exchange = market.trim().toLowerCase(Locale.ROOT);
+        if ("us".equals(exchange) || "sh".equals(exchange) || "sz".equals(exchange)) {
+            return exchange;
+        }
         if ("fund".equals(assetType)) {
             return "fund";
         }
-        if ("us".equals(market) || (code != null && code.matches(".*[A-Za-z].*"))) {
+        if (code.matches(".*[A-Za-z].*")) {
             return "us";
-        }
-        if ("sh".equals(market) || "sz".equals(market)) {
-            return market;
         }
         return code.startsWith("6") || code.startsWith("5") ? "sh" : "sz";
     }

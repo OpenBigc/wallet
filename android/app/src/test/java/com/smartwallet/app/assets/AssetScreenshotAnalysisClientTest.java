@@ -125,4 +125,28 @@ public class AssetScreenshotAnalysisClientTest {
         assertEquals("USD", holding.optString("currency"));
         assertEquals(900d, holding.optDouble("costAmount"), 0.0001d);
     }
+
+    @Test
+    public void treatsEtfsMarkedAsFundsAccordingToTheirExchange() throws Exception {
+        JSONArray normalized = new AssetScreenshotAnalysisClient().normalizeHoldings(
+            new JSONArray()
+                .put(new JSONObject().put("assetType", "fund").put("code", "SMH").put("market", "us"))
+                .put(new JSONObject().put("assetType", "fund").put("code", "510300").put("market", "sh"))
+                .put(new JSONObject().put("assetType", "fund").put("code", "159915").put("market", "sz"))
+                .put(new JSONObject().put("assetType", "fund").put("code", "018043").put("market", "fund"))
+        );
+
+        assertEquals(4, normalized.length());
+        assertHolding(normalized.getJSONObject(0), "SMH", "stock", "us", "USD");
+        assertHolding(normalized.getJSONObject(1), "510300", "stock", "sh", "CNY");
+        assertHolding(normalized.getJSONObject(2), "159915", "stock", "sz", "CNY");
+        assertHolding(normalized.getJSONObject(3), "018043", "fund", "fund", "CNY");
+    }
+
+    private static void assertHolding(JSONObject holding, String code, String assetType, String market, String currency) throws Exception {
+        assertEquals(code, holding.getString("code"));
+        assertEquals(assetType, holding.getString("assetType"));
+        assertEquals(market, holding.getString("market"));
+        assertEquals(currency, holding.getString("currency"));
+    }
 }
