@@ -34,7 +34,8 @@ public class CaptureAnalysisClient {
         "如果截图无法确认金额，就仍然只返回 JSON，并将 amount 设为 0，categoryId 设为空字符串，note 写明原因。\n" +
         "如果截图里同时出现多笔支出记录，优先记录最新的一条，不要同时输出两条或多条记录。\n" +
         "如果 transactionType=expense，categoryId 必须且只能从这些支出分类中选择：{{expense_categories}}。\n" +
-        "如果 transactionType=income，categoryId 必须且只能从这些收入分类中选择：{{income_categories}}。\n" +
+        "如果 transactionType=income，categoryId 必须且只能从这些收入分类中选择：{{income_categories}}。";
+    private static final String LEGACY_BOOKKEEPING_FORMAT =
         "只返回 JSON，不要输出 Markdown、解释或额外文本。返回格式固定为 {\"transactionType\":\"expense|income\",\"amount\":number,\"merchantName\":\"...\",\"occurredAt\":\"YYYY-MM-DD\",\"categoryId\":\"...\",\"note\":\"...\",\"pickupCode\":\"...\"}。";
     private static final String CONNECTIVITY_TEST_SYSTEM_PROMPT =
         "你是模型连通性测试助手。当前请求仅用于测试接口是否能正常返回内容。请直接回复一句简短中文，不要输出 JSON、Markdown 或解释。";
@@ -317,16 +318,20 @@ public class CaptureAnalysisClient {
         return normalized + "/chat/completions";
     }
 
-    private String buildCombinedPrompt(JSONArray categories, JSONObject llmConfig) {
+    String buildCombinedPrompt(JSONArray categories, JSONObject llmConfig) {
         String bookkeepingPrompt = buildPrompt(categories, llmConfig);
-        return "先判断这张截图是支付/收款/订单类记账截图，还是股票/基金持仓截图。\n" +
-            "记账类截图返回 {\"kind\":\"bookkeeping\",...记账字段}；持仓类截图返回 {\"kind\":\"asset\",...持仓字段}。\n" +
+        return "只返回一个 JSON 对象，必须保留顶层 kind。各分支的示例规定返回格式，字段值从截图中提取。\n" +
+            "先判断这张截图是支付/收款/订单类记账截图，还是股票/基金持仓截图。\n" +
             "记账只记录外部收支。股票、基金和理财的买卖、赎回、分红和浮动盈亏属于资产记录。有持仓明细时按资产处理。\n" +
-            "只有资产交易回执或收益时，返回 {\"kind\":\"bookkeeping\",\"amount\":0,\"categoryId\":\"\",\"note\":\"资产交易\"}。\n" +
+            "如果截图只有资产交易回执或收益，且没有持仓明细，跳过下列分支，直接返回 {\"kind\":\"bookkeeping\",\"amount\":0,\"categoryId\":\"\",\"note\":\"资产交易\"}。\n" +
             "无法确定时默认按记账处理，kind 写 bookkeeping。\n\n" +
-            "【kind=bookkeeping 时】\n" + bookkeepingPrompt + "\n\n" +
-            "【kind=asset 时】\n" + AssetScreenshotAnalysisClient.PROMPT + "\n\n" +
-            "最终只返回一个 JSON 对象，必须包含 kind 字段，且只包含对应类型的字段，不要输出 Markdown、解释或额外文本。";
+            "【记账】\n" +
+            "返回示例：{\"kind\":\"bookkeeping\",\"transactionType\":\"expense\",\"amount\":32.5,\"merchantName\":\"示例商家\",\"occurredAt\":\"2026-01-01\",\"categoryId\":\"分类ID\",\"note\":\"\",\"pickupCode\":\"\"}\n" +
+            "以下记账规则仅用于字段提取，返回格式以本分支的示例为准。\n" + bookkeepingPrompt + "\n\n" +
+            "【持仓】\n" +
+            "返回示例：{\"kind\":\"asset\",\"holdings\":[{\"assetType\":\"stock\",\"code\":\"AAPL\",\"market\":\"us\",\"currency\":\"USD\",\"name\":\"示例持仓\",\"shares\":2,\"totalCost\":200,\"unitCost\":100,\"marketValue\":210,\"holdingProfit\":10,\"profitRate\":5}]}\n" +
+            AssetScreenshotAnalysisClient.EXTRACTION_RULES + "\n\n" +
+            "只包含对应分支的字段，不要输出 Markdown、解释或额外文本。";
     }
 
     private String buildPrompt(JSONArray categories, JSONObject llmConfig) {
@@ -348,9 +353,10 @@ public class CaptureAnalysisClient {
         String joinedExpenseOptions = joinOptions(expenseOptions);
         String joinedIncomeOptions = joinOptions(incomeOptions);
         String configuredPrompt = llmConfig == null ? "" : llmConfig.optString("capturePrompt", "");
-        String prompt = configuredPrompt == null || configuredPrompt.trim().isEmpty()
-            ? DEFAULT_CAPTURE_PROMPT
-            : configuredPrompt.trim();
+        String prompt = configuredPrompt.replace(LEGACY_BOOKKEEPING_FORMAT, "").trim();
+        if (prompt.isEmpty()) {
+            prompt = DEFAULT_CAPTURE_PROMPT;
+        }
         String todayDate = currentLocalDate();
 
         if (prompt.contains("{{expense_categories}}")) {

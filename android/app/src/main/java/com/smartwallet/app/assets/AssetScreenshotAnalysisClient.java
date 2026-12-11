@@ -14,7 +14,7 @@ import org.json.JSONObject;
 
 public class AssetScreenshotAnalysisClient {
 
-    public static final String PROMPT =
+    public static final String EXTRACTION_RULES =
         "你正在分析一张股票或基金持仓截图。\n" +
         "识别 A 股、美股、场内 ETF 和场外公募基金。\n" +
         "请提取每个持仓的代码、名称、类型、份额、总成本、单位成本、市值、持仓收益和收益率。\n" +
@@ -23,7 +23,8 @@ public class AssetScreenshotAnalysisClient {
         "平均成本、单位成本是 unitCost。小数形态的“持仓成本”通常也是 unitCost，禁止直接当总成本。\n" +
         "金额形态且明确表示投入本金/持仓总成本的“持仓成本”才是 totalCost。\n" +
         "持仓收益、累计收益是 holdingProfit；持仓收益率是 profitRate。\n" +
-        "如果缺少某个字段，将对应数值设为 0。\n" +
+        "如果缺少某个字段，将对应数值设为 0。";
+    private static final String PROMPT = EXTRACTION_RULES + "\n" +
         "只返回 JSON，不要输出 Markdown、解释或额外文本。返回格式固定为 {\"holdings\":[{\"assetType\":\"stock|fund\",\"code\":\"000001|AAPL\",\"market\":\"sh|sz|fund|us\",\"currency\":\"CNY|USD\",\"name\":\"...\",\"shares\":number,\"totalCost\":number,\"unitCost\":number,\"marketValue\":number,\"holdingProfit\":number,\"profitRate\":number}]}。";
 
     public JSONObject analyze(String imageBase64, JSONObject llmConfig) {
