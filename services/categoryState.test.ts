@@ -74,6 +74,11 @@ describe('normalizeCategoryState', () => {
       'education',
       'daily_use',
       'sports',
+      'telecom',
+      'pets',
+      'insurance',
+      'gifts_given',
+      'travel',
       'custom-snacks',
       'other_exp',
     ]);

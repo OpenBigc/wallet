@@ -65,19 +65,26 @@ public class WalletDefaultsTest {
         JSONArray categories = new JSONArray();
         categories.put(category("food", "餐饮"));
         categories.put(category("shopping", "购物"));
+        JSONObject legacySports = category("sports", "运动").put("icon", "Star");
+        categories.put(legacySports);
         candidate.put("categories", categories);
 
         JSONObject merged = WalletDefaults.ensureDefaults(candidate);
         JSONArray mergedCategories = merged.optJSONArray("categories");
 
         assertTrue(containsCategory(mergedCategories, "daily_use"));
-        assertTrue(containsCategory(mergedCategories, "sports"));
+        assertEquals("sports", mergedCategories.getJSONObject(2).getString("id"));
+        assertEquals("Dumbbell", mergedCategories.getJSONObject(2).getString("icon"));
+        assertEquals("Star", legacySports.getString("icon"));
+        for (String expenseCategory : new String[]{"telecom", "pets", "insurance", "gifts_given", "travel"}) {
+            assertTrue(containsCategory(mergedCategories, expenseCategory));
+        }
         assertTrue(containsCategory(mergedCategories, "side_job"));
         assertTrue(containsCategory(mergedCategories, "reimbursement"));
         assertTrue(containsCategory(mergedCategories, "gifts_received"));
         assertTrue(containsCategory(mergedCategories, "subsidy"));
         assertFalse(containsCategory(mergedCategories, "investment"));
-        assertEquals(17, mergedCategories.length());
+        assertEquals(22, mergedCategories.length());
     }
 
     @Test

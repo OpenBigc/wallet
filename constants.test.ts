@@ -1,6 +1,7 @@
+import { Dumbbell } from 'lucide-react';
 import { describe, expect, it } from 'vitest';
 
-import { DEFAULT_CATEGORIES, mergeDefaultCategories } from './constants';
+import { DEFAULT_CATEGORIES, getIconComponent, mergeDefaultCategories } from './constants';
 import { Category } from './types';
 
 describe('mergeDefaultCategories', () => {
@@ -15,7 +16,18 @@ describe('mergeDefaultCategories', () => {
 
     expect(merged.some((category) => category.id === 'daily_use' && category.name === '日用')).toBe(true);
     expect(merged.some((category) => category.id === 'sports' && category.name === '运动')).toBe(true);
+    expect(merged.filter((category) => category.type === 'expense').map((category) => category.name))
+      .toEqual(expect.arrayContaining(['通讯', '宠物', '保险', '人情', '旅行']));
     expect(merged.filter((category) => category.id === 'food')).toHaveLength(1);
+  });
+
+  it('migrates the old built-in sports icon using the existing category id', () => {
+    const legacySports: Category = { id: 'sports', name: '运动', icon: 'Star', color: '#2563eb', type: 'expense' };
+    const sports = mergeDefaultCategories([legacySports]).filter((category) => category.id === legacySports.id);
+
+    expect(sports).toEqual([{ ...legacySports, icon: 'Dumbbell' }]);
+    expect(getIconComponent(sports[0].icon)).toBe(Dumbbell);
+    expect(legacySports.icon).toBe('Star');
   });
 
   it('adds external income categories and keeps the retired category in older snapshots', () => {

@@ -1,5 +1,10 @@
 import { Category } from './types';
-import { Utensils, Bus, ShoppingBag, Home, Clapperboard, Briefcase, DollarSign, PiggyBank, HeartPulse, GraduationCap, MoreHorizontal, Star, Gift, Coffee, Smartphone, BadgeDollarSign, HandCoins, ReceiptText, Landmark } from 'lucide-react';
+import {
+  BadgeDollarSign, Briefcase, Bus, Clapperboard, Coffee, DollarSign, Dumbbell,
+  Gift, GraduationCap, HandCoins, HeartPulse, Home, Landmark, Luggage,
+  MoreHorizontal, PawPrint, PiggyBank, ReceiptText, ShieldCheck, ShoppingBag,
+  Smartphone, Star, Utensils,
+} from 'lucide-react';
 
 // Using a slightly more muted/sophisticated palette for categories
 export const DEFAULT_CATEGORIES: Category[] = [
@@ -12,7 +17,12 @@ export const DEFAULT_CATEGORIES: Category[] = [
   { id: 'health', name: '医疗', icon: 'HeartPulse', color: '#be123c', type: 'expense' }, // Rose 700
   { id: 'education', name: '教育', icon: 'GraduationCap', color: '#7c3aed', type: 'expense' }, // Violet 600
   { id: 'daily_use', name: '日用', icon: 'Coffee', color: '#d97706', type: 'expense' }, // Amber 600
-  { id: 'sports', name: '运动', icon: 'Star', color: '#2563eb', type: 'expense' }, // Blue 600
+  { id: 'sports', name: '运动', icon: 'Dumbbell', color: '#2563eb', type: 'expense' }, // Blue 600
+  { id: 'telecom', name: '通讯', icon: 'Smartphone', color: '#0e7490', type: 'expense' },
+  { id: 'pets', name: '宠物', icon: 'PawPrint', color: '#a16207', type: 'expense' },
+  { id: 'insurance', name: '保险', icon: 'ShieldCheck', color: '#0f766e', type: 'expense' },
+  { id: 'gifts_given', name: '人情', icon: 'Gift', color: '#db2777', type: 'expense' },
+  { id: 'travel', name: '旅行', icon: 'Luggage', color: '#4f46e5', type: 'expense' },
   { id: 'other_exp', name: '其他支出', icon: 'MoreHorizontal', color: '#71717a', type: 'expense' }, // Zinc 500
   
   // Income
@@ -32,7 +42,9 @@ export const mergeDefaultCategories = (categories: Category[] = []): Category[] 
 
   const merged = categories.map((category) => {
     const fallback = DEFAULT_CATEGORIES.find((item) => item.id === category.id);
-    return fallback ? { ...fallback, ...category, name: fallback.name } : category;
+    if (!fallback) return category;
+    const icon = category.id === 'sports' && category.icon === 'Star' ? fallback.icon : category.icon ?? fallback.icon;
+    return { ...fallback, ...category, name: fallback.name, icon };
   });
 
   const existingIds = new Set(merged.map((category) => category.id));
@@ -57,10 +69,14 @@ export const getIconComponent = (iconName: string) => {
     case 'Landmark': return Landmark;
     case 'HeartPulse': return HeartPulse;
     case 'GraduationCap': return GraduationCap;
+    case 'Dumbbell': return Dumbbell;
     case 'Star': return Star;
     case 'Gift': return Gift;
     case 'Coffee': return Coffee;
     case 'Smartphone': return Smartphone;
+    case 'PawPrint': return PawPrint;
+    case 'ShieldCheck': return ShieldCheck;
+    case 'Luggage': return Luggage;
     default: return MoreHorizontal;
   }
 };

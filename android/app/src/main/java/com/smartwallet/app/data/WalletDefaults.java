@@ -170,7 +170,12 @@ public final class WalletDefaults {
         categories.put(category("health", "医疗", "HeartPulse", "#be123c", "expense"));
         categories.put(category("education", "教育", "GraduationCap", "#7c3aed", "expense"));
         categories.put(category("daily_use", "日用", "Coffee", "#d97706", "expense"));
-        categories.put(category("sports", "运动", "Star", "#2563eb", "expense"));
+        categories.put(category("sports", "运动", "Dumbbell", "#2563eb", "expense"));
+        categories.put(category("telecom", "通讯", "Smartphone", "#0e7490", "expense"));
+        categories.put(category("pets", "宠物", "PawPrint", "#a16207", "expense"));
+        categories.put(category("insurance", "保险", "ShieldCheck", "#0f766e", "expense"));
+        categories.put(category("gifts_given", "人情", "Gift", "#db2777", "expense"));
+        categories.put(category("travel", "旅行", "Luggage", "#4f46e5", "expense"));
         categories.put(category("other_exp", "其他支出", "MoreHorizontal", "#71717a", "expense"));
         categories.put(category("salary", "工资", "Briefcase", "#000000", "income"));
         categories.put(category("bonus", "奖金", "DollarSign", "#b45309", "income"));
@@ -196,24 +201,25 @@ public final class WalletDefaults {
             }
 
             String defaultId = defaultCategory.optString("id", "");
-            if (defaultId.isEmpty() || hasCategory(merged, defaultId)) {
-                continue;
+            JSONObject existingCategory = findCategory(merged, defaultId);
+            if (existingCategory == null) {
+                merged.put(defaultCategory);
+            } else if ("sports".equals(defaultId) && "Star".equals(existingCategory.optString("icon"))) {
+                safePut(existingCategory, "icon", defaultCategory.optString("icon"));
             }
-
-            merged.put(defaultCategory);
         }
 
         return merged;
     }
 
-    private static boolean hasCategory(JSONArray categories, String id) {
+    private static JSONObject findCategory(JSONArray categories, String id) {
         for (int index = 0; index < categories.length(); index++) {
             JSONObject category = categories.optJSONObject(index);
             if (category != null && id.equals(category.optString("id", ""))) {
-                return true;
+                return category;
             }
         }
-        return false;
+        return null;
     }
 
     private static JSONObject category(String id, String name, String icon, String color, String type) {
