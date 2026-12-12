@@ -21,6 +21,12 @@ public class PaymentPageDetectorTest {
     }
 
     @Test
+    public void detectsWechatMerchantPaymentSuccessWithBackToVendor() {
+        assertTrue(PaymentPageDetector.isPaymentSuccessPage(Arrays.asList("Payment successful", "¥", "18.60", "Back to vendor")));
+        assertFalse(PaymentPageDetector.isPaymentSuccessPage(Arrays.asList("Confirm payment", "¥", "18.60", "Back to vendor")));
+    }
+
+    @Test
     public void rejectsWechatPaymentCodeAndHelpTextWithEnglishLabels() {
         assertFalse(PaymentPageDetector.isPaymentSuccessPage(Arrays.asList("Money", "Payment Code", "¥32.50", "Done")));
         assertFalse(

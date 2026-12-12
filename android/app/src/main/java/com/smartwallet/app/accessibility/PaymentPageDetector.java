@@ -12,7 +12,7 @@ import java.util.regex.Pattern;
  */
 public final class PaymentPageDetector {
 
-    private static final List<String> DONE_ACTIONS = Arrays.asList("完成", "返回商家", "done");
+    private static final List<String> DONE_ACTIONS = Arrays.asList("完成", "返回商家", "done", "backtovendor");
     private static final List<String> EXCLUDED_MARKERS = Arrays.asList(
         "账单详情",
         "当前状态",
