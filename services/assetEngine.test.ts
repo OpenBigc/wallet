@@ -4,12 +4,15 @@ import {
   applyAssetRecurringPurchase,
   applyAssetRecurringPurchaseWithQuote,
   buildAssetHoldingDistribution,
+  canSettleAssetSale,
   buildAssetPerformanceSnapshot,
   buildAssetPositions,
   calculateNextAssetRecurringDate,
   convertAssetPositionsToCny,
   getUsdCnyRate,
+  hasCompleteWeeklyPerformanceInputs,
   isLikelyMarketOpenForHolding,
+  isAssetQuoteConfirmedForDate,
   mergeAssetPerformanceHistory,
   mergeAssetHoldingDistribution,
   normalizeAssetCode,
@@ -35,6 +38,25 @@ import {
 import { normalizeSnapshot } from './walletStore';
 
 describe('assetEngine', () => {
+  it('超额卖出保持待确认，不允许截断为部分成交', () => {
+    expect(canSettleAssetSale(8, 10)).toBe(true);
+    expect(canSettleAssetSale(8, 2)).toBe(false);
+    expect(canSettleAssetSale(0, 10)).toBe(false);
+    expect(canSettleAssetSale(Number.NaN, 10)).toBe(false);
+  });
+
+  it('仅允许使用交易日对应的基金确认净值', () => {
+    const quote = { confirmedDate: '2026-07-31', priceSource: 'confirmed' as const };
+    expect(isAssetQuoteConfirmedForDate(quote, '2026-07-31')).toBe(true);
+    expect(isAssetQuoteConfirmedForDate({
+      confirmedDate: '2026-07-31', confirmedPrice: 1.25, priceSource: 'estimated',
+    }, '2026-07-31')).toBe(true);
+    expect(isAssetQuoteConfirmedForDate({
+      confirmedDate: '2026-07-31', confirmedPrice: 0, priceSource: 'estimated',
+    }, '2026-07-31')).toBe(false);
+    expect(isAssetQuoteConfirmedForDate(quote, '2026-07-30')).toBe(false);
+    expect(isAssetQuoteConfirmedForDate(quote, '2026-08-01')).toBe(false);
+  });
   it('解析美元兑人民币汇率并换算持仓', () => {
     const rateQuote = parseUsdCnyRateResponse(
       '{"base":"USD","quote":"CNY","rate":6.717,"date":"2026-09-04","source":"frankfurter","fetchedAt":"2026-09-04T08:00:00.000Z"}',
@@ -680,6 +702,18 @@ describe('weekly asset data', () => {
     expect(getLastCompletedWeekEnd(new Date(2026, 10, 9))).toBe('2026-11-06');
     expect(getWeekEndKey('2026-11-02')).toBe('2026-11-06');
     expect(getWeekEndKey('2026-11-08')).toBe('2026-11-06');
+  });
+
+  it('周快照输入必须包含所有持仓、基准和所需汇率', () => {
+    const usdHolding = { ...holding, currency: 'USD' as const };
+    const fundQuote = weeklyQuote('004388', 'fund', 1.1, 10);
+    const benchmark = weeklyQuote('000001', 'index', 4100, 2.5);
+    const fx = { ...weeklyQuote('USDCNY', 'index', 7.2, 0), assetType: 'index' as const };
+    expect(hasCompleteWeeklyPerformanceInputs([holding], [fundQuote, benchmark], '2026-11-06')).toBe(true);
+    expect(hasCompleteWeeklyPerformanceInputs([holding, usdHolding], [fundQuote, benchmark], '2026-11-06')).toBe(false);
+    expect(hasCompleteWeeklyPerformanceInputs([holding, usdHolding], [fundQuote, benchmark, { ...fx, periodEnd: '2026-10-30' }], '2026-11-06')).toBe(false);
+    expect(hasCompleteWeeklyPerformanceInputs([holding, usdHolding], [fundQuote, benchmark, fx], '2026-11-06')).toBe(true);
+    expect(hasCompleteWeeklyPerformanceInputs([holding], [fundQuote], '2026-11-06')).toBe(false);
   });
 
   it('缓存只在本周数据齐全时有效', () => {

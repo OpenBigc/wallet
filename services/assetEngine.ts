@@ -372,6 +372,18 @@ export const isLikelyMarketOpenForHolding = (
   return isDelayedSettlementFund(holding) ? daysLag <= 3 : daysLag <= 1;
 };
 
+export const canSettleAssetSale = (requestedShares: number, availableShares: number, epsilon = 1e-8) =>
+  Number.isFinite(requestedShares) && requestedShares > 0 && Number.isFinite(availableShares) &&
+  availableShares >= 0 && requestedShares <= availableShares + epsilon;
+
+export const isAssetQuoteConfirmedForDate = (
+  quote: Pick<AssetQuote, 'confirmedDate' | 'confirmedPrice' | 'priceSource'> | null | undefined,
+  date: string,
+) => Boolean(
+  quote && quote.confirmedDate === date &&
+  (quote.priceSource === 'confirmed' || (quote.confirmedPrice !== undefined && quote.confirmedPrice > 0)),
+);
+
 export const getAssetQuoteConfirmedDate = (quote?: Pick<AssetQuote, 'confirmedDate' | 'quoteTime' | 'syncedAt' | 'priceSource'> | null) => {
   if (!quote) {
     return '';
@@ -705,8 +717,10 @@ export const isAssetQuoteCacheCurrent = (holdings: AssetHolding[], quotes: Asset
   const benchmark = quoteMap.get('index:000001');
   return (
     (!holdings.length || benchmark?.periodEnd === weekEnd) &&
-    holdings.every((holding) => quoteMap.get(quoteKey(holding))?.periodEnd === weekEnd) &&
-    (!(needsUsdCashRate || holdings.some((holding) => getAssetCurrency(holding) === 'USD')) || quoteMap.get('index:USDCNY')?.periodEnd === weekEnd)
+    holdings.every((holding) => quoteMap.get(quoteKey(holding))?.periodEnd === weekEnd && (quoteMap.get(quoteKey(holding))?.price ?? 0) > 0) &&
+    (!(needsUsdCashRate || holdings.some((holding) => getAssetCurrency(holding) === 'USD')) ||
+      (quoteMap.get('index:USDCNY')?.periodEnd === weekEnd && (quoteMap.get('index:USDCNY')?.price ?? 0) > 0)) &&
+    (!holdings.length || (benchmark?.periodEnd === weekEnd && benchmark.price > 0))
   );
 };
 
@@ -720,6 +734,21 @@ export const mergeWeeklyAssetQuotes = (cache: AssetQuote[], weeklyQuotes: AssetQ
       quoteMap.set(quoteKey(quote), quote);
     });
   return Array.from(quoteMap.values());
+};
+
+export const hasCompleteWeeklyPerformanceInputs = (
+  holdings: AssetHolding[],
+  quotes: AssetQuote[],
+  weekEnd: string,
+  needsUsdCashRate = false,
+) => {
+  const quoteMap = new Map(quotes.map((quote) => [quoteKey(quote), quote]));
+  const hasUsdExposure = needsUsdCashRate || holdings.some((holding) => getAssetCurrency(holding) === 'USD');
+  return (
+    (!holdings.length || quoteMap.get('index:000001')?.periodEnd === weekEnd) &&
+    holdings.every((holding) => quoteMap.get(quoteKey(holding))?.periodEnd === weekEnd) &&
+    (!hasUsdExposure || quoteMap.get('index:USDCNY')?.periodEnd === weekEnd && quoteMap.get('index:USDCNY')!.price > 0)
+  );
 };
 
 export const buildWeeklyPerformanceSnapshot = (

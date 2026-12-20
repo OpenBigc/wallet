@@ -74,13 +74,15 @@ import { getNativeAccountId } from './services/nativeScope';
 import {
   advanceAssetRecurringPlanPastDate,
   applyAssetRecurringPurchaseWithQuote,
+  canSettleAssetSale,
   buildAssetPositions,
   buildWeeklyPerformanceSnapshot,
   convertAssetPositionsToCny,
   getAssetCurrency,
-  getAssetQuoteConfirmedDate,
+  isAssetQuoteConfirmedForDate,
   getLastCompletedWeekEnd,
   getUsdCnyRate,
+  hasCompleteWeeklyPerformanceInputs,
   isAssetQuoteCacheCurrent,
   isDelayedSettlementFund,
   isLikelyMarketOpenForHolding,
@@ -312,14 +314,13 @@ const App: React.FC = () => {
         }
 
         const quote = await fetchHoldingQuote(holdings[holdingIndex]);
-        const confirmedDate = getAssetQuoteConfirmedDate(quote);
         const confirmedPrice = quote?.confirmedPrice && quote.confirmedPrice > 0
           ? quote.confirmedPrice
           : quote?.priceSource === 'confirmed'
             ? quote.price
             : 0;
         const tradeDate = record.occurredAt.split('T')[0];
-        if (!confirmedDate || confirmedDate < tradeDate || confirmedPrice <= 0) {
+        if (!isAssetQuoteConfirmedForDate(quote, tradeDate) || confirmedPrice <= 0) {
           continue;
         }
 
@@ -335,7 +336,10 @@ const App: React.FC = () => {
         }
 
         if (record.tradeType === 'sell') {
-          settledShares = Math.min(settledShares, currentHolding.shares);
+          // Keep an oversized sell pending instead of silently settling only part of it.
+          if (!canSettleAssetSale(settledShares, currentHolding.shares)) {
+            continue;
+          }
           if (settledShares <= 0) {
             continue;
           }
@@ -395,7 +399,6 @@ const App: React.FC = () => {
         }
 
         if (isDelayedSettlementFund(holdingForRule)) {
-          const confirmedDate = getAssetQuoteConfirmedDate(quote);
           const confirmedPrice = quote?.confirmedPrice && quote.confirmedPrice > 0
             ? quote.confirmedPrice
             : quote?.priceSource === 'confirmed'
@@ -413,7 +416,7 @@ const App: React.FC = () => {
             continue;
           }
 
-          if (confirmedDate && confirmedDate >= executionDate && confirmedPrice > 0) {
+          if (isAssetQuoteConfirmedForDate(quote, executionDate) && confirmedPrice > 0) {
             const addedShares = plan.amount / confirmedPrice;
             holdings[holdingIndex] = {
               ...holdingForRule,
@@ -919,8 +922,11 @@ const App: React.FC = () => {
         const recurringResult = await processAssetRecurringPlans(baseSnapshot);
         const workingSnapshot = recurringResult.snapshot;
         const weekEnd = getLastCompletedWeekEnd();
+        const hasWeeklySnapshot = workingSnapshot.assetPerformanceHistory.some(
+          (item) => item.date === weekEnd && item.period === 'week',
+        );
         const needsWeeklyQuotes =
-          force || !isAssetQuoteCacheCurrent(workingSnapshot.assetHoldings, workingSnapshot.assetQuoteCache, weekEnd, needsUsdCashRate);
+          force || !hasWeeklySnapshot || !isAssetQuoteCacheCurrent(workingSnapshot.assetHoldings, workingSnapshot.assetQuoteCache, weekEnd, needsUsdCashRate);
 
         if (!needsWeeklyQuotes && !recurringResult.hasUpdates) {
           return;
@@ -947,19 +953,22 @@ const App: React.FC = () => {
               updatedAt: quote.syncedAt || new Date().toISOString(),
             };
           });
-          const hasWeeklyHistory = workingSnapshot.assetPerformanceHistory.some(
-            (item) => item.date === weekEnd && item.period === 'week',
+          // 不完整行情会在后续同步补齐；同一周允许覆盖更新此前的完整快照。
+          const usdCnyRate = getUsdCnyRate(updatedQuoteCache);
+          const hasCompleteInputs = hasCompleteWeeklyPerformanceInputs(
+            assetHoldingsWithNames,
+            updatedQuoteCache,
+            weekEnd,
+            needsUsdCashRate,
           );
-          const nextPerformanceSnapshot = hasWeeklyHistory
-            ? null
-            : buildWeeklyPerformanceSnapshot(
-                convertAssetPositionsToCny(
-                  buildAssetPositions(assetHoldingsWithNames, updatedQuoteCache),
-                  getUsdCnyRate(updatedQuoteCache),
-                ),
-                updatedQuoteCache.find((quote) => quote.assetType === 'index' && quote.code === '000001'),
-                weekEnd,
-              );
+          const nextPerformanceSnapshot = !hasCompleteInputs ? null : buildWeeklyPerformanceSnapshot(
+            convertAssetPositionsToCny(
+              buildAssetPositions(assetHoldingsWithNames, updatedQuoteCache),
+              usdCnyRate,
+            ),
+            updatedQuoteCache.find((quote) => quote.assetType === 'index' && quote.code === '000001'),
+            weekEnd,
+          );
           nextSnapshot = normalizeSnapshot({
             ...workingSnapshot,
             assetHoldings: assetHoldingsWithNames,
@@ -990,6 +999,11 @@ const App: React.FC = () => {
     },
     [applySnapshot, processAssetRecurringPlans, runningInAndroid],
   );
+
+  useEffect(() => {
+    if (!isInitialized || !hasLoadedRef.current) return;
+    void syncAssetQuotesForSnapshot(buildCurrentSnapshot());
+  }, [buildCurrentSnapshot, isInitialized, syncAssetQuotesForSnapshot]);
 
   const handleFetchTradeQuote = useCallback(
     async (holding: AssetHolding) => {
