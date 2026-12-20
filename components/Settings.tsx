@@ -220,11 +220,7 @@ const Settings: React.FC<SettingsProps> = ({
       }
 
       try {
-        const importedBackup = parseBackupFile(content);
-        if (Object.values(importedBackup).every(records => records.length === 0)) {
-          alert('备份文件中没有可导入的数据。');
-          return;
-        }
+        const importedBackup = parseBackupFile(content, importMode);
 
         await onImport(importedBackup, importMode);
       } catch (error) {

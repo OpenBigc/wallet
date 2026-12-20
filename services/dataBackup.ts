@@ -121,7 +121,30 @@ export const buildBackupPayload = (
   data: normalizeBackupData(snapshot),
 });
 
-export const parseBackupFile = (content: string): WalletBackupData => {
+// 必须先检查原始集合：标准化会补齐默认分类和缺失数组。
+const readBackupCollections = (raw: unknown, mode: 'append' | 'overwrite'): WalletBackupData => {
+  validateBackupData(raw);
+  const records = raw as Partial<WalletBackupData>;
+  if (!COLLECTIONS.some(key => records[key]?.length)) {
+    throw new Error('备份文件中没有可导入的数据。');
+  }
+  if (mode === 'overwrite') {
+    if (COLLECTIONS.some(key => key !== 'recurringProfiles' && !Array.isArray(records[key]))) {
+      throw new Error('备份不完整，请使用追加导入。');
+    }
+    if (!records.transactions?.length && !records.assetHoldings?.length && !records.assetTradeRecords?.length) {
+      throw new Error('备份中没有账单、持仓或交易，无法覆盖。');
+    }
+  }
+  const data = normalizeBackupData(records);
+  if (data.assetHoldings.length !== (records.assetHoldings?.length ?? 0) ||
+      data.assetPerformanceHistory.length !== (records.assetPerformanceHistory?.length ?? 0)) {
+    throw new Error('备份包含无效持仓或收益记录。');
+  }
+  return data;
+};
+
+export const parseBackupFile = (content: string, mode: 'append' | 'overwrite' = 'append'): WalletBackupData => {
   let parsed: unknown;
 
   try {
@@ -136,13 +159,11 @@ export const parseBackupFile = (content: string): WalletBackupData => {
 
   if (parsed.format === BACKUP_FORMAT) {
     if (parsed.version !== 1 && parsed.version !== 2) throw new Error('备份版本不受支持');
-    validateBackupData(parsed.data);
-    return normalizeBackupData(parsed.data);
+    return readBackupCollections(parsed.data, mode);
   }
 
   if (COLLECTIONS.some(key => key in parsed)) {
-    validateBackupData(parsed);
-    return normalizeBackupData(parsed);
+    return readBackupCollections(parsed, mode);
   }
 
   throw new Error('无法识别的备份文件格式。');

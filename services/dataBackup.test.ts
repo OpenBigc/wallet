@@ -5,6 +5,23 @@ import { buildBackupPayload, mergeBackupData, parseBackupFile } from './dataBack
 import { AssetHolding, Category, Transaction, WalletSnapshot } from '../types';
 
 describe('dataBackup', () => {
+  it('补默认分类前拒绝空文件，仅分类备份不能覆盖账本', () => {
+    expect(() => parseBackupFile('{"transactions":[]}')).toThrow('没有可导入');
+    const empty = JSON.stringify(buildBackupPayload(buildDefaultSnapshot()));
+    expect(() => parseBackupFile(empty, 'overwrite')).toThrow('无法覆盖');
+  });
+
+  it('旧版局部数据只允许追加，完整账本可以覆盖并保留历史周期账单', () => {
+    const bill: Transaction = { id: 'recurring:old:2026-04-01', type: 'expense', amount: 10,
+      categoryId: 'food', date: '2026-04-01', note: '', createdBy: 'recurring' };
+    const partial = JSON.stringify({ transactions: [bill] });
+    expect(parseBackupFile(partial).transactions).toEqual([bill]);
+    expect(() => parseBackupFile(partial, 'overwrite')).toThrow('不完整');
+    const full = buildBackupPayload({ transactions: [bill] });
+    expect(parseBackupFile(JSON.stringify(full), 'overwrite').transactions).toEqual([bill]);
+    full.data.assetHoldings.push({ id: 'missing-code', assetType: 'fund', shares: 1, costAmount: 1 } as AssetHolding);
+    expect(() => parseBackupFile(JSON.stringify(full), 'overwrite')).toThrow('无效持仓');
+  });
   it('新备份使用版本 2，拒绝未知版本和重复编号', () => {
     const payload = buildBackupPayload(buildDefaultSnapshot());
     expect(payload.version).toBe(2);
