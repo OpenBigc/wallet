@@ -961,27 +961,29 @@ export const planAssetScreenshotChanges = (
 ): AssetScreenshotChange[] => {
   const changes: AssetScreenshotChange[] = [];
   for (const candidate of candidates) {
+    // 截图缺失或无效的份额不能作为清仓依据。
+    const newShares = normalizeAmount(candidate.shares);
+    if (newShares <= 0) {
+      continue;
+    }
     const holding = holdings.find(
       (item) =>
         item.assetType === candidate.assetType &&
         item.code === candidate.code &&
         item.market === candidate.market,
     );
-    const newShares = normalizeAmount(candidate.shares);
     const newCost = normalizeAmount(candidate.costAmount);
     if (!holding) {
-      if (newShares > 0) {
-        changes.push({
-          type: 'create',
-          candidate,
-          name: candidate.name,
-          deltaShares: newShares,
-          tradeAmount: newCost,
-          price: newCost / newShares,
-          nextShares: newShares,
-          nextCost: newCost,
-        });
-      }
+      changes.push({
+        type: 'create',
+        candidate,
+        name: candidate.name,
+        deltaShares: newShares,
+        tradeAmount: newCost,
+        price: newCost / newShares,
+        nextShares: newShares,
+        nextCost: newCost,
+      });
       continue;
     }
     const delta = newShares - holding.shares;
@@ -1000,13 +1002,15 @@ export const planAssetScreenshotChanges = (
       const costChange = newCost - holding.costAmount;
       const price = costChange > 0 ? costChange / addedShares : avgCost;
       const tradeAmount = price * addedShares;
-      changes.push({ type: 'buy', candidate, holdingId: holding.id, name, deltaShares: addedShares, tradeAmount, price, nextShares: newShares, nextCost: newCost });
+      const nextCost = newCost > 0 ? newCost : holding.costAmount + tradeAmount;
+      changes.push({ type: 'buy', candidate, holdingId: holding.id, name, deltaShares: addedShares, tradeAmount, price, nextShares: newShares, nextCost });
     } else {
       const soldShares = -delta;
-      const costChange = holding.costAmount - newCost;
+      const remainingCost = newCost > 0 ? newCost : avgCost * newShares;
+      const costChange = holding.costAmount - remainingCost;
       const price = costChange > 0 ? costChange / soldShares : avgCost;
       const tradeAmount = price * soldShares;
-      changes.push({ type: 'sell', candidate, holdingId: holding.id, name, deltaShares: -soldShares, tradeAmount, price, nextShares: newShares, nextCost: Math.max(0, newCost) });
+      changes.push({ type: 'sell', candidate, holdingId: holding.id, name, deltaShares: -soldShares, tradeAmount, price, nextShares: newShares, nextCost: remainingCost });
     }
   }
   return changes;

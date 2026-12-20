@@ -105,6 +105,24 @@ public class AssetScreenshotAnalysisClientTest {
     }
 
     @Test
+    public void skipsHoldingsWithMissingZeroOrInvalidShares() throws Exception {
+        JSONArray normalized = new AssetScreenshotAnalysisClient().normalizeHoldings(
+            new JSONArray()
+                .put(new JSONObject().put("assetType", "fund").put("code", "000001").put("shares", 0d))
+                .put(new JSONObject().put("assetType", "fund").put("code", "000002"))
+                .put(new JSONObject().put("assetType", "fund").put("code", "000003").put("shares", -1d))
+                .put(new JSONObject().put("assetType", "fund").put("code", "000004").put("shares", JSONObject.NULL))
+                .put(new JSONObject().put("code", "000006").put("shares", "--").put("totalCost", 1000d))
+                .put(new JSONObject().put("code", "000007").put("shares", "Infinity"))
+                .put(new JSONObject().put("assetType", "fund").put("code", "000005").put("shares", 50d))
+        );
+
+        assertEquals(1, normalized.length());
+        assertEquals("000005", normalized.optJSONObject(0).optString("code"));
+        assertEquals(50d, normalized.optJSONObject(0).optDouble("shares"), 0.0001d);
+    }
+
+    @Test
     public void normalizesUsTickerAndCurrency() throws Exception {
         JSONArray normalized = new AssetScreenshotAnalysisClient().normalizeHoldings(
             new JSONArray()
@@ -130,10 +148,10 @@ public class AssetScreenshotAnalysisClientTest {
     public void treatsEtfsMarkedAsFundsAccordingToTheirExchange() throws Exception {
         JSONArray normalized = new AssetScreenshotAnalysisClient().normalizeHoldings(
             new JSONArray()
-                .put(new JSONObject().put("assetType", "fund").put("code", "SMH").put("market", "us"))
-                .put(new JSONObject().put("assetType", "fund").put("code", "510300").put("market", "sh"))
-                .put(new JSONObject().put("assetType", "fund").put("code", "159915").put("market", "sz"))
-                .put(new JSONObject().put("assetType", "fund").put("code", "018043").put("market", "fund"))
+                .put(new JSONObject().put("assetType", "fund").put("code", "SMH").put("market", "us").put("shares", 1d))
+                .put(new JSONObject().put("assetType", "fund").put("code", "510300").put("market", "sh").put("shares", 1d))
+                .put(new JSONObject().put("assetType", "fund").put("code", "159915").put("market", "sz").put("shares", 1d))
+                .put(new JSONObject().put("assetType", "fund").put("code", "018043").put("market", "fund").put("shares", 1d))
         );
 
         assertEquals(4, normalized.length());

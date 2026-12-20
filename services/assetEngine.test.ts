@@ -780,9 +780,29 @@ describe('planAssetScreenshotChanges', () => {
     expect(changes[0].type).toBe('unchanged');
   });
 
-  it('成本缺失时回退到平均成本推算成交价', () => {
+  it('成本缺失时回退到平均成本推算成交价并保留加仓成本', () => {
     const changes = planAssetScreenshotChanges([holding({})], [candidate({ shares: 150, costAmount: 0 })]);
-    expect(changes[0].type).toBe('buy');
+    expect(changes[0]).toMatchObject({ type: 'buy', nextShares: 150, nextCost: 1500 });
     expect(changes[0].price).toBeCloseTo(10); // avgCost=1000/100
+    expect(changes[0].tradeAmount).toBeCloseTo(500);
+  });
+
+  it.each([0, -10, undefined, null, '--', Number.NaN, Number.POSITIVE_INFINITY])(
+    '截图份额为 %s 时即使识别到成本也不清仓', (shares) => {
+      expect(planAssetScreenshotChanges([holding({})], [candidate({ shares, totalCost: 1200 })])).toEqual([]);
+    },
+  );
+
+  it('减仓未识别成本时按原均价保留剩余份额成本', () => {
+    const changes = planAssetScreenshotChanges([holding({})], [candidate({ shares: 80, costAmount: 0 })]);
+    expect(changes[0]).toMatchObject({ type: 'sell', nextShares: 80, nextCost: 800, tradeAmount: 200 });
+  });
+
+  it('跳过无效份额后仍处理同批有效持仓', () => {
+    const changes = planAssetScreenshotChanges([holding({})], [
+      { ...candidate({ shares: 100 }), shares: Number.NaN },
+      candidate({ code: '000002', shares: 50, totalCost: 500 }),
+    ]);
+    expect(changes).toMatchObject([{ type: 'create', nextShares: 50, nextCost: 500 }]);
   });
 });

@@ -25,7 +25,7 @@ public class AssetScreenshotAnalysisClient {
         "平均成本、单位成本是 unitCost。小数形态的“持仓成本”通常也是 unitCost，禁止直接当总成本。\n" +
         "金额形态且明确表示投入本金/持仓总成本的“持仓成本”才是 totalCost。\n" +
         "持仓收益、累计收益是 holdingProfit；持仓收益率是 profitRate。\n" +
-        "如果缺少某个字段，将对应数值设为 0。";
+        "份额是必需字段；如果份额无法清晰识别，请不要输出该持仓。其他缺少的数值字段设为 0。";
     private static final String PROMPT = EXTRACTION_RULES + "\n" +
         "只返回 JSON，不要输出 Markdown、解释或额外文本。返回格式固定为 {\"holdings\":[{\"assetType\":\"stock|fund\",\"code\":\"000001|AAPL\",\"market\":\"sh|sz|fund|us\",\"currency\":\"CNY|USD\",\"name\":\"...\",\"shares\":number,\"totalCost\":number,\"unitCost\":number,\"marketValue\":number,\"holdingProfit\":number,\"profitRate\":number}]}。";
 
@@ -142,7 +142,8 @@ public class AssetScreenshotAnalysisClient {
             String rawCode = raw.optString("code", "");
             String market = normalizeMarket(raw.optString("assetType", ""), rawCode, raw.optString("market", ""));
             String code = normalizeCode(rawCode, market);
-            if (code.isEmpty()) {
+            double shares = normalizeAmount(raw.optDouble("shares", 0d));
+            if (code.isEmpty() || shares <= 0d) {
                 continue;
             }
             JSONObject holding = new JSONObject();
@@ -151,7 +152,6 @@ public class AssetScreenshotAnalysisClient {
             safePut(holding, "market", market);
             safePut(holding, "currency", "us".equals(market) ? "USD" : "CNY");
             safePut(holding, "name", raw.optString("name", ""));
-            double shares = normalizeAmount(raw.optDouble("shares", 0d));
             double totalCost = normalizeAmount(raw.optDouble("totalCost", 0d));
             double unitCost = normalizeAmount(raw.optDouble("unitCost", 0d));
             double marketValue = normalizeAmount(raw.optDouble("marketValue", 0d));
