@@ -140,6 +140,21 @@ public class AssetQuoteClientTest {
     }
 
     @Test
+    public void selectsEarliestFundNavAfterTradeDateAndRejectsLateNav() {
+        JSONObject quote = new AssetQuoteClient().parseFundQuoteForTradeDate(
+            "{\"Data\":{\"LSJZList\":[{\"FSRQ\":\"2026-10-06\",\"DWJZ\":\"1.30\"},{\"FSRQ\":\"2026-10-05\",\"DWJZ\":\"1.25\"}]}}",
+            "000001", "fund", "2026-10-03", "2026-10-17", AssetQuoteClient.SOURCE_EASTMONEY, "2026-10-20T00:00:00Z"
+        );
+        assertNotNull(quote);
+        assertEquals("2026-10-05", quote.optString("confirmedDate"));
+        assertEquals(1.25d, quote.optDouble("confirmedPrice"), 0.0001d);
+        assertTrue(new AssetQuoteClient().parseFundQuoteForTradeDate(
+            "{\"Data\":{\"LSJZList\":[{\"FSRQ\":\"2026-10-20\",\"DWJZ\":\"1.40\"}]}}",
+            "000001", "fund", "2026-10-03", "2026-10-17", AssetQuoteClient.SOURCE_EASTMONEY, "2026-10-20T00:00:00Z"
+        ) == null);
+    }
+
+    @Test
     public void ignoresInvalidFundQuote() {
         AssetQuoteClient client = new AssetQuoteClient();
         assertTrue(client.parseFundQuote("bad response", "2026-06-18T08:00:00.000Z") == null);

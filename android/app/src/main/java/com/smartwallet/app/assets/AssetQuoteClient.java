@@ -402,6 +402,53 @@ public class AssetQuoteClient {
         }
     }
 
+    public JSONObject fetchFundQuoteForTradeDate(String code, String name, String source, String tradeDate) {
+        if (tradeDate == null || !tradeDate.matches("\\d{4}-\\d{2}-\\d{2}")) return null;
+        if (!SOURCE_SINA.equals(source) && !SOURCE_EASTMONEY.equals(source)) return null;
+        String endDate = shiftDate(tradeDate, 14);
+        try {
+            String url = SOURCE_SINA.equals(source)
+                ? "https://stock.finance.sina.com.cn/fundInfo/api/openapi.php/CaihuiFundInfoService.getNav?symbol=" + code + "&datefrom=" + tradeDate + "&dateto=" + endDate + "&page=1&num=100"
+                : "https://api.fund.eastmoney.com/f10/lsjz?fundCode=" + code + "&pageIndex=1&pageSize=100&startDate=" + tradeDate + "&endDate=" + endDate;
+            String content = request(url, StandardCharsets.UTF_8, SOURCE_SINA.equals(source) ? "https://finance.sina.com.cn/" : "https://fund.eastmoney.com/");
+            return parseFundQuoteForTradeDate(content, code, name, tradeDate, endDate, source, nowIsoString());
+        } catch (Exception exception) {
+            Log.w(TAG, "Trade-date fund NAV request failed: code=" + code + ", date=" + tradeDate, exception);
+            return null;
+        }
+    }
+
+    public JSONObject parseFundQuoteForTradeDate(String content, String code, String name, String tradeDate, String endDate, String source, String syncedAt) {
+        try {
+            JSONArray rows = SOURCE_SINA.equals(source)
+                ? new JSONObject(content).optJSONObject("result").optJSONObject("data").optJSONArray("data")
+                : new JSONObject(content).optJSONObject("Data").optJSONArray("LSJZList");
+            if (rows == null) return null;
+            String bestDate = null;
+            double bestPrice = 0;
+            for (int i = 0; i < rows.length(); i++) {
+                JSONObject row = rows.optJSONObject(i);
+                if (row == null) continue;
+                String date = SOURCE_SINA.equals(source) ? row.optString("fbrq", "").split(" ")[0] : row.optString("FSRQ", "");
+                double price = parseDouble(SOURCE_SINA.equals(source) ? row.optString("jjjz", "") : row.optString("DWJZ", ""));
+                if (date.matches("\\d{4}-\\d{2}-\\d{2}") && date.compareTo(tradeDate) >= 0 && date.compareTo(endDate) <= 0 && price > 0 && (bestDate == null || date.compareTo(bestDate) < 0)) {
+                    bestDate = date;
+                    bestPrice = price;
+                }
+            }
+            if (bestDate == null) return null;
+            JSONObject quote = new JSONObject();
+            safePut(quote, "assetType", "fund"); safePut(quote, "code", code); safePut(quote, "name", name);
+            safePut(quote, "price", bestPrice); safePut(quote, "changePercent", 0); safePut(quote, "quoteTime", bestDate);
+            safePut(quote, "source", SOURCE_SINA.equals(source) ? "sina-fund" : "eastmoney-f10");
+            safePut(quote, "syncedAt", syncedAt); safePut(quote, "currency", "CNY"); safePut(quote, "priceSource", "confirmed");
+            safePut(quote, "confirmedPrice", bestPrice); safePut(quote, "confirmedDate", bestDate);
+            return quote;
+        } catch (Exception exception) {
+            return null;
+        }
+    }
+
     private JSONObject fetchUsdCnyRateOn(String date) {
         try {
             String content = request(

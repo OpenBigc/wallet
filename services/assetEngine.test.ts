@@ -5,6 +5,7 @@ import {
   applyAssetRecurringPurchaseWithQuote,
   buildAssetHoldingDistribution,
   canSettleAssetSale,
+  selectFundNavForTradeDate,
   buildAssetPerformanceSnapshot,
   buildAssetPositions,
   calculateNextAssetRecurringDate,
@@ -38,6 +39,19 @@ import {
 import { normalizeSnapshot } from './walletStore';
 
 describe('assetEngine', () => {
+  it('按交易日选择之后14日内最早有效基金净值', () => {
+    const rows = [
+      { date: '2026-10-05', price: 1.25 },
+      { date: '2026-10-02', price: 1.2 },
+      { date: '2026-10-06', price: 1.3 },
+      { date: '2026-10-20', price: 1.4 },
+      { date: '2026-10-05', price: 0 },
+    ];
+    expect(selectFundNavForTradeDate(rows, '2026-10-03', '2026-10-17')).toEqual({ date: '2026-10-05', price: 1.25 });
+    expect(selectFundNavForTradeDate(rows, '2026-10-07', '2026-10-21')).toEqual({ date: '2026-10-20', price: 1.4 });
+    expect(selectFundNavForTradeDate(rows, '2026-10-07', '2026-10-14')).toBeNull();
+  });
+
   it('超额卖出保持待确认，不允许截断为部分成交', () => {
     expect(canSettleAssetSale(8, 10)).toBe(true);
     expect(canSettleAssetSale(8, 2)).toBe(false);

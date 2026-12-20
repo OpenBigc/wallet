@@ -168,6 +168,23 @@ public class WalletDataPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void syncFundQuoteForTradeDate(PluginCall call) {
+        try {
+            JSObject holding = call.getObject("holding");
+            String tradeDate = call.getString("tradeDate", "");
+            String source = call.getString("fundQuoteSource", AssetQuoteClient.SOURCE_EASTMONEY);
+            JSONObject quote = holding == null ? null : new AssetQuoteClient().fetchFundQuoteForTradeDate(
+                holding.getString("code", ""), holding.getString("name", ""), source, tradeDate
+            );
+            JSObject result = new JSObject();
+            result.put("quote", quote == null ? JSObject.NULL : JSObject.fromJSONObject(quote));
+            call.resolve(result);
+        } catch (Exception exception) {
+            call.reject(exception.getMessage() == null ? "历史净值查询失败" : exception.getMessage());
+        }
+    }
+
+    @PluginMethod
     public void syncWeeklyAssetQuotes(PluginCall call) {
         try {
         JSArray assetHoldings = call.getArray("assetHoldings");

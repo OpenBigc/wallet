@@ -33,6 +33,7 @@ import {
   parseSinaFundQuoteResponse,
   parseTencentFundQuoteResponse,
   parseTencentStockQuoteResponse,
+  selectFundNavForTradeDate,
   parseUsdCnyRateResponse,
 } from './assetEngine';
 import { normalizeCategoryState } from './categoryState';
@@ -67,6 +68,7 @@ interface WalletDataPlugin {
   upsertAssetRecurringPlan(options: { accountId?: string; assetRecurringPlan: AssetRecurringPlan }): Promise<WalletSnapshot>;
   deleteAssetRecurringPlan(options: { accountId?: string; id: string }): Promise<WalletSnapshot>;
   syncAssetQuotes(options: { accountId?: string; assetHoldings: AssetHolding[]; fundQuoteSource: FundQuoteSource }): Promise<{ quotes: AssetQuote[] }>;
+  syncFundQuoteForTradeDate(options: { accountId?: string; holding: AssetHolding; tradeDate: string; fundQuoteSource: FundQuoteSource }): Promise<{ quote: AssetQuote | null }>;
   syncWeeklyAssetQuotes(options: {
     accountId?: string;
     assetHoldings: AssetHolding[];
@@ -524,6 +526,15 @@ export const syncNativeWeeklyAssetQuotes = async (
   return normalizeAssetQuotes(result.quotes);
 };
 
+export const syncNativeFundQuoteForTradeDate = async (
+  holding: AssetHolding,
+  tradeDate: string,
+  fundQuoteSource: FundQuoteSource,
+) => {
+  const result = await WalletData.syncFundQuoteForTradeDate({ accountId: getNativeAccountId(), holding, tradeDate, fundQuoteSource });
+  return result.quote ? normalizeAssetQuotes([result.quote])[0] ?? null : null;
+};
+
 export const testNativeFundQuoteSource = async (
   source: FundQuoteSourceOption,
   code: string,
@@ -583,6 +594,35 @@ export const syncWebAssetQuotes = async (
   }
 
   return normalizeAssetQuotes(quotes);
+};
+
+export const syncWebFundQuoteForTradeDate = async (
+  holding: AssetHolding,
+  tradeDate: string,
+  fundQuoteSource: FundQuoteSource,
+): Promise<AssetQuote | null> => {
+  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(tradeDate) || !['sina', 'eastmoney'].includes(fundQuoteSource)) return null;
+  const endDate = shiftDateKey(tradeDate, 14);
+  const url = fundQuoteSource === 'sina'
+    ? `https://stock.finance.sina.com.cn/fundInfo/api/openapi.php/CaihuiFundInfoService.getNav?symbol=${holding.code}&datefrom=${tradeDate}&dateto=${endDate}&page=1&num=100`
+    : `https://api.fund.eastmoney.com/f10/lsjz?fundCode=${holding.code}&pageIndex=1&pageSize=100&startDate=${tradeDate}&endDate=${endDate}`;
+  const response = await fetch(url);
+  if (!response.ok) return null;
+  const payload = await response.json() as {
+    result?: { data?: { data?: { fbrq?: string; jjjz?: string }[] } };
+    Data?: { LSJZList?: { FSRQ?: string; DWJZ?: string }[] };
+  };
+  const rows: { date: string; price: number }[] = fundQuoteSource === 'sina'
+    ? (payload.result?.data?.data ?? []).map(row => ({ date: (row.fbrq ?? '').split(' ')[0], price: Number(row.jjjz) }))
+    : (payload.Data?.LSJZList ?? []).map(row => ({ date: row.FSRQ ?? '', price: Number(row.DWJZ) }));
+  const nav = selectFundNavForTradeDate(rows, tradeDate, endDate);
+  if (!nav) return null;
+  return {
+    assetType: 'fund', code: holding.code, name: holding.name, price: nav.price, changePercent: 0,
+    quoteTime: nav.date, source: fundQuoteSource === 'sina' ? 'sina-fund' : 'eastmoney-f10',
+    syncedAt: new Date().toISOString(), currency: 'CNY', priceSource: 'confirmed',
+    confirmedPrice: nav.price, confirmedDate: nav.date,
+  };
 };
 
 const shiftDateKey = (dateKey: string, days: number) => {

@@ -372,6 +372,14 @@ export const isLikelyMarketOpenForHolding = (
   return isDelayedSettlementFund(holding) ? daysLag <= 3 : daysLag <= 1;
 };
 
+export const selectFundNavForTradeDate = (
+  rows: { date: string; price: number }[],
+  tradeDate: string,
+  endDate: string,
+) => rows
+  .filter(row => /^\d{4}-\d{2}-\d{2}$/.test(row.date) && row.date >= tradeDate && row.date <= endDate && Number.isFinite(row.price) && row.price > 0)
+  .sort((left, right) => left.date.localeCompare(right.date))[0] ?? null;
+
 export const canSettleAssetSale = (requestedShares: number, availableShares: number, epsilon = 1e-8) =>
   Number.isFinite(requestedShares) && requestedShares > 0 && Number.isFinite(availableShares) &&
   availableShares >= 0 && requestedShares <= availableShares + epsilon;

@@ -60,8 +60,10 @@ import {
   saveNativeAssetHolding,
   saveNativeAssetRecurringPlan,
   syncNativeAssetQuotes,
+  syncNativeFundQuoteForTradeDate,
   syncNativeWeeklyAssetQuotes,
   syncWebAssetQuotes,
+  syncWebFundQuoteForTradeDate,
   syncWebWeeklyAssetQuotes,
   testNativeFundQuoteSource,
   updateNativeAssetTradeCash,
@@ -313,13 +315,18 @@ const App: React.FC = () => {
           continue;
         }
 
-        const quote = await fetchHoldingQuote(holdings[holdingIndex]);
+        let quote = await fetchHoldingQuote(holdings[holdingIndex]);
+        const tradeDate = record.occurredAt.split('T')[0];
+        if (!isAssetQuoteConfirmedForDate(quote, tradeDate)) {
+          quote = runningInAndroid
+            ? await syncNativeFundQuoteForTradeDate(holdings[holdingIndex], tradeDate, snapshot.appSettings.fundQuoteSource)
+            : await syncWebFundQuoteForTradeDate(holdings[holdingIndex], tradeDate, snapshot.appSettings.fundQuoteSource);
+        }
         const confirmedPrice = quote?.confirmedPrice && quote.confirmedPrice > 0
           ? quote.confirmedPrice
           : quote?.priceSource === 'confirmed'
             ? quote.price
             : 0;
-        const tradeDate = record.occurredAt.split('T')[0];
         if (!isAssetQuoteConfirmedForDate(quote, tradeDate) || confirmedPrice <= 0) {
           continue;
         }
@@ -388,7 +395,8 @@ const App: React.FC = () => {
         }
 
         const currentHolding = holdings[holdingIndex];
-        const quote = await fetchHoldingQuote(currentHolding);
+        let quote = await fetchHoldingQuote(currentHolding);
+        const executionDate = plan.nextDueDate <= today ? plan.nextDueDate : '';
         const holdingForRule = {
           ...currentHolding,
           name: quote?.name || currentHolding.name,
@@ -404,7 +412,14 @@ const App: React.FC = () => {
             : quote?.priceSource === 'confirmed'
               ? quote.price
               : 0;
-          const executionDate = plan.nextDueDate <= today ? plan.nextDueDate : '';
+          if (executionDate && !isAssetQuoteConfirmedForDate(quote, executionDate)) {
+            quote = runningInAndroid
+              ? await syncNativeFundQuoteForTradeDate(currentHolding, executionDate, snapshot.appSettings.fundQuoteSource)
+              : await syncWebFundQuoteForTradeDate(currentHolding, executionDate, snapshot.appSettings.fundQuoteSource);
+          }
+          const settledPrice = quote?.confirmedPrice && quote.confirmedPrice > 0
+            ? quote.confirmedPrice
+            : quote?.priceSource === 'confirmed' ? quote.price : 0;
           const alreadyRecorded = tradeRecords.some(
             (record) =>
               record.tradeType === 'recurring' &&
@@ -416,7 +431,8 @@ const App: React.FC = () => {
             continue;
           }
 
-          if (isAssetQuoteConfirmedForDate(quote, executionDate) && confirmedPrice > 0) {
+          if (isAssetQuoteConfirmedForDate(quote, executionDate) && settledPrice > 0) {
+            const confirmedPrice = settledPrice;
             const addedShares = plan.amount / confirmedPrice;
             holdings[holdingIndex] = {
               ...holdingForRule,
