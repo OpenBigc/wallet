@@ -15,7 +15,7 @@ import org.json.JSONObject;
 
 public class WalletRepository {
 
-    private static final int MAX_CAPTURE_LOGS = 50;
+    static final int MAX_CAPTURE_LOGS = 50;
     private static final java.util.Map<String, WalletRepository> instances = new java.util.HashMap<>();
     private final WalletDatabase database;
     private final String accountId;

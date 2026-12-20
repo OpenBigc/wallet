@@ -6,8 +6,8 @@ import org.json.*;
 /** 协议与展示快照的转换，旧格式仅在数据库首次迁移时读取。 */
 public final class SyncDocument {
     public static final String[] KINDS = {"transactions","categories","recurringProfiles","assetHoldings",
-        "assetRecurringPlans","assetPerformanceHistory","assetTradeRecords","appSettings","llmConfig"};
-    public static final String[] LOCAL = {"captureLogs","assetQuoteCache","autoBookkeepingSettings"};
+        "assetRecurringPlans","assetPerformanceHistory","assetTradeRecords","captureLogs","appSettings","llmConfig"};
+    public static final String[] LOCAL = {"assetQuoteCache","autoBookkeepingSettings"};
     public static JSONObject copy(JSONObject value) {
         try { return new JSONObject(value.toString()); } catch(Exception e) { throw new IllegalArgumentException(e); }
     }
@@ -18,6 +18,39 @@ public final class SyncDocument {
         return kind.equals("assetPerformanceHistory") ? value.optString("date") : value.optString("id");
     }
     public static boolean singleton(String kind) { return kind.equals("appSettings") || kind.equals("llmConfig"); }
+    private static final List<String> CAPTURE_CLOUD_FIELDS = Arrays.asList(
+        "id", "capturedAt", "triggerType", "triggerRule", "status", "failureStage", "summary", "amount", "transactionId");
+    private static JSONObject captureCloudValue(JSONObject value) {
+        JSONObject safe = new JSONObject();
+        for (String field : CAPTURE_CLOUD_FIELDS) if (!value.isNull(field)) put(safe, field, value.opt(field));
+        if (!"success".equals(safe.optString("status"))) safe.remove("summary");
+        String rule = safe.optString("triggerRule");
+        if ("payment-page".equals(rule) || "remembered-page".equals(rule)) put(safe, "triggerType", "automatic");
+        else safe.remove("triggerRule");
+        if (safe.optString("triggerType").isEmpty()) safe.remove("triggerType");
+        return safe;
+    }
+    private static void storeRecentLogs(JSONObject target, List<JSONObject> logs) {
+        logs.sort((a,b) -> b.optString("capturedAt").compareTo(a.optString("capturedAt")));
+        put(target, "captureLogs", new JSONArray(logs.subList(0, Math.min(logs.size(), WalletRepository.MAX_CAPTURE_LOGS))));
+    }
+    public static void mergeCaptureLogs(JSONObject merged, JSONObject local) {
+        Map<String, JSONObject> previous = records(local, "captureLogs");
+        List<JSONObject> logs = new ArrayList<>();
+        for (JSONObject remote : records(merged, "captureLogs").values()) {
+            JSONObject old = previous.remove(remote.optString("id"));
+            JSONObject log = old == null ? new JSONObject() : copy(old);
+            JSONObject safe = captureCloudValue(remote);
+            for (String field : CAPTURE_CLOUD_FIELDS) {
+                if (safe.has(field)) put(log, field, safe.opt(field));
+                else if (!field.equals("summary") || !log.optString("status").equals("failed")) log.remove(field);
+            }
+            logs.add(log);
+        }
+        // 无法投影的历史记录只留本机，不能因一次拉取而丢失。
+        for (JSONObject old : previous.values()) if (!canSyncLog(old)) logs.add(copy(old));
+        storeRecentLogs(merged, logs);
+    }
     public static Map<String,JSONObject> records(JSONObject snapshot,String kind) {
         Map<String,JSONObject> result=new LinkedHashMap<>();
         if(singleton(kind)) {
@@ -71,6 +104,19 @@ public final class SyncDocument {
         }
         return changes;
     }
+    public static JSONObject applyLocalEdits(JSONObject current, JSONArray changes, boolean allowDeletes) {
+        JSONObject merged=apply(current, localEdits(changes,allowDeletes),true);
+        if (merged.has("captureLogs")) storeRecentLogs(merged,new ArrayList<>(records(merged,"captureLogs").values()));
+        return merged;
+    }
+    public static JSONArray localEdits(JSONArray changes, boolean allowDeletes) {
+        JSONArray result=new JSONArray();
+        for(int i=0;i<changes.length();i++) {
+            JSONObject change=changes.optJSONObject(i);
+            if(change!=null&&(allowDeletes||change.optJSONObject("value")!=null||change.optString("kind").equals("captureLogs")))result.put(change);
+        }
+        return result;
+    }
     public static JSONArray withoutDeletions(JSONArray changes) {
         JSONArray result=new JSONArray();
         for(int i=0;i<changes.length();i++) {
@@ -103,9 +149,34 @@ public final class SyncDocument {
         }
         return result;
     }
+    // 识别记录仅做本地留存裁剪，绝不把淘汰记录当作云端删除。
+    public static JSONArray cloudDiff(JSONObject base, JSONObject next, boolean supportsLogs) {
+        JSONArray changes = diff(cloudOnly(base), cloudOnly(next)), result = new JSONArray();
+        for (int i = 0; i < changes.length(); i++) {
+            JSONObject change = changes.optJSONObject(i);
+            if ("captureLogs".equals(change.optString("kind")) && (!supportsLogs || change.isNull("value"))) continue;
+            result.put(change);
+        }
+        return result;
+    }
+    private static boolean canSyncLog(JSONObject log) {
+        return log.optString("id").length() <= 200 && log.optString("capturedAt").matches("\\d{4}-\\d{2}-\\d{2}(T.*)?")
+            && log.optString("status").matches("processing|success|failed")
+            && log.optString("triggerType").matches("manual|automatic|");
+    }
     public static JSONObject cloudOnly(JSONObject snapshot) {
         JSONObject out=new JSONObject();
-        for(String kind:KINDS)if(snapshot.has(kind))put(out,kind,snapshot.opt(kind));
+        for(String kind:KINDS)if(snapshot.has(kind)) {
+            if (kind.equals("captureLogs")) {
+                JSONArray logs = new JSONArray();
+                for (JSONObject log : records(snapshot, kind).values()) {
+                    // 不为旧版缺失字段伪造时间、状态或触发来源。
+                    if (!canSyncLog(log)) continue;
+                    logs.put(captureCloudValue(log));
+                }
+                put(out, kind, logs);
+            } else put(out,kind,snapshot.opt(kind));
+        }
         return out;
     }
     public static JSONObject overlay(JSONObject source, JSONObject operation) {

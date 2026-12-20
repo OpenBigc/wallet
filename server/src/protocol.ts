@@ -1,6 +1,6 @@
 import { z } from 'zod';
 export const kinds = ['transactions','categories','recurringProfiles','assetHoldings',
-  'assetRecurringPlans','assetPerformanceHistory','assetTradeRecords','appSettings','llmConfig'] as const;
+  'assetRecurringPlans','assetPerformanceHistory','assetTradeRecords','captureLogs','appSettings','llmConfig'] as const;
 export const backupKinds = kinds.slice(0, 7);
 const id = z.string().min(1).max(200);
 const text = z.string().max(100000);
@@ -21,6 +21,10 @@ const recordSchemas: Record<string, z.ZodType> = {
   assetTradeRecords: z.object({id,holdingId:id,assetType:z.enum(['stock','fund']),code:id,name:text,currency:z.enum(['CNY','USD']).optional(),
     tradeType:z.enum(['buy','sell','recurring']),source:z.enum(['manual','recurring']),
     status:z.enum(['pending','completed']).optional(),shares:positive,amount:positive,price:positive,occurredAt:date,createdAt:date}).passthrough(),
+  captureLogs: z.object({id, capturedAt: date, triggerType: z.enum(['manual','automatic']).optional(),
+    triggerRule: z.enum(['payment-page','remembered-page']).optional(), status: z.enum(['processing','success','failed']),
+    failureStage: text.optional(), summary: text.optional(), amount: positive.optional(), transactionId: text.optional(),
+  }).strict().refine(log => !log.triggerRule || log.triggerType === 'automatic'),
   appSettings: z.object({expenseAverageMonths:z.number().int().min(1).max(120),fundQuoteSource:z.enum(['eastmoney','sina','tencent','legacy'])}).passthrough(),
   llmConfig: z.object({apiKey:text,baseUrl:text,modelName:text,timeoutMs:z.number().int().min(1).max(600000),capturePrompt:text}).passthrough(),
 };

@@ -61,6 +61,13 @@ export class Wallet {
       const current = this.value(change.kind,change.id);
       if(operation.mode !== 'mutate' && this.rows.has(keyOf(change.kind,change.id))) continue;
       let value = change.value && {...change.value};
+      if(value && change.kind==='captureLogs' && current && change.fields?.length) {
+        value = {...current};
+        for (const field of change.fields) {
+          if (Object.hasOwn(change.value!, field)) value[field] = change.value![field];
+          else delete value[field];
+        }
+      }
       if(value && change.kind==='assetHoldings' && current) {
         if(change.fields) {
           value = {...current};

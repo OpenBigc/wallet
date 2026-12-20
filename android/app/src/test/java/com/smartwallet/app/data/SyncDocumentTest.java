@@ -8,6 +8,56 @@ public class SyncDocumentTest {
     private JSONObject tx(String id,int amount) throws Exception {
         return new JSONObject().put("id",id).put("amount",amount);
     }
+    @Test public void captureLogsSyncAllowlistAndKeepDeviceImagePaths() throws Exception {
+        JSONObject local = new JSONObject().put("captureLogs", new JSONArray().put(new JSONObject()
+            .put("id","same").put("capturedAt","2026-12-20T10:00:00Z").put("triggerType","automatic")
+            .put("triggerRule","payment-page").put("status","success").put("imagePath","/private/device-a.jpg").put("responseBodyRaw","private")));
+        JSONObject cloud = cloudOnly(local);
+        String serialized = cloud.toString();
+        assertTrue(serialized.contains("triggerRule"));
+        assertFalse(serialized.contains("imagePath"));
+        assertFalse(serialized.contains("responseBodyRaw"));
+        JSONObject remote = new JSONObject().put("captureLogs",new JSONArray()
+            .put(new JSONObject().put("id","same").put("capturedAt","2026-12-20T10:00:00Z").put("triggerType","automatic").put("triggerRule","payment-page").put("status","success"))
+            .put(new JSONObject().put("id","other").put("capturedAt","2026-12-20T11:00:00Z").put("triggerType","manual").put("status","failed")));
+        mergeCaptureLogs(remote, local);
+        assertEquals("private",records(remote,"captureLogs").get("same").getString("responseBodyRaw"));
+        assertEquals("/private/device-a.jpg", records(remote,"captureLogs").get("same").getString("imagePath"));
+        assertFalse(records(remote,"captureLogs").get("other").has("imagePath"));
+    }
+    @Test public void captureLogRetentionDoesNotCreateRemoteTombstones() throws Exception {
+        JSONObject base = new JSONObject().put("captureLogs", new JSONArray().put(new JSONObject()
+            .put("id","old").put("capturedAt","2026-12-19").put("triggerType","manual").put("status","success")));
+        JSONObject next = new JSONObject().put("captureLogs", new JSONArray());
+        JSONObject result=apply(base,localEdits(diff(base,next),false),true);
+        assertEquals(0,records(result,"captureLogs").size());
+        assertEquals(0,cloudDiff(base,result,true).length());
+        assertEquals(0,cloudDiff(next,base,false).length());
+        assertEquals(1,cloudDiff(next,base,true).length());
+        JSONObject ledger = new JSONObject().put("transactions",new JSONArray().put(tx("delete",1)));
+        assertEquals(1,cloudDiff(ledger,apply(ledger,localEdits(diff(ledger,next),true),true),false).length());
+        assertEquals(0,localEdits(diff(ledger,next),false).length());
+    }
+    @Test public void newestFiftySurvivePullAndLocalSave() throws Exception {
+        JSONObject cloud=new JSONObject();JSONArray logs=new JSONArray();
+        for(int i=0;i<51;i++) logs.put(new JSONObject().put("id","log"+i).put("status","failed")
+            .put("capturedAt","2026-12-20T10:"+String.format(java.util.Locale.US,"%02d",i)+":00Z"));
+        cloud.put("captureLogs",logs);
+        JSONObject view=copy(cloud);
+        mergeCaptureLogs(view,new JSONObject());
+        assertEquals(50,records(view,"captureLogs").size());
+        assertEquals("log50",view.getJSONArray("captureLogs").getJSONObject(0).getString("id"));
+        assertEquals(0,cloudDiff(cloud,view,true).length());
+        assertTrue(equal(view,applyLocalEdits(new JSONObject(),diff(new JSONObject(),cloud),false)));
+    }
+    @Test public void captureLogCloudDiffIgnoresLocalOnlyChanges() throws Exception {
+        JSONObject before = new JSONObject().put("captureLogs", new JSONArray().put(new JSONObject()
+            .put("id","one").put("capturedAt","2026-12-19").put("triggerType","manual").put("status","success").put("imagePath","/a")));
+        JSONObject after = copy(before);
+        records(after,"captureLogs").get("one").put("imagePath","/b");
+        assertEquals(0, cloudDiff(before,after,true).length());
+    }
+
     @Test public void stalePageDoesNotEraseBackgroundRecord() throws Exception {
         JSONObject base=new JSONObject().put("transactions",new JSONArray().put(tx("old",1)));
         JSONObject next=copy(base);next.getJSONArray("transactions").put(tx("manual",2));

@@ -40,15 +40,18 @@ public final class CaptureProcessingEngine {
 
     /** @return 入账的交易，识别失败返回 null */
     public JSONObject processCapture(byte[] pngBytes, String triggerRule, JSONObject pageInfo) {
-        return processCaptureBytes(pngBytes, saveCaptureImage(pngBytes), triggerRule, pageInfo);
+        return processCaptureBytes(pngBytes, saveCaptureImage(pngBytes), triggerRule, pageInfo, repository());
     }
 
-    public void retrySavedCapture(String imagePath, File imageFile, JSONObject pageInfo) {
+    public void retrySavedCapture(String imagePath, File imageFile, JSONObject originalLog, WalletRepository owner) {
+        if (!owner.isActive()) return;
+        String triggerRule = originalLog == null ? "" : originalLog.optString("triggerRule", "");
+        JSONObject pageInfo = originalLog == null ? null : originalLog.optJSONObject("pageInfo");
         try {
-            processCaptureBytes(readImageBytes(imageFile), imagePath, "", pageInfo);
+            processCaptureBytes(readImageBytes(imageFile), imagePath, triggerRule, pageInfo, owner);
         } catch (Exception exception) {
             Log.e(TAG, "Retry capture analysis failed before request", exception);
-            recordFailure("retry_prepare", "原图不可用", imagePath, "", pageInfo);
+            owner.upsertCaptureLog(captureLogFactory.createFailureLog("retry_prepare", "原图不可用", imagePath, triggerRule, pageInfo));
         }
     }
 
@@ -69,8 +72,8 @@ public final class CaptureProcessingEngine {
         updateError(failureReason == null || failureReason.isEmpty() ? "截图失败" : failureReason);
     }
 
-    private JSONObject processCaptureBytes(byte[] pngBytes, String imagePath, String triggerRule, JSONObject pageInfo) {
-        captureAccount.set(WalletRepository.getInstance(appContext));
+    private JSONObject processCaptureBytes(byte[] pngBytes, String imagePath, String triggerRule, JSONObject pageInfo, WalletRepository owner) {
+        captureAccount.set(owner);
         JSONObject captureLog = null;
         try {
             captureLog = captureLogFactory.createPendingLog(imagePath, triggerRule, pageInfo);

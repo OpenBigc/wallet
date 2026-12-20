@@ -131,10 +131,12 @@ public final class WalletDatabase extends SQLiteOpenHelper {
             JSONArray changed=diff(base,candidate);
             rejectDeletedTradeSettlement(current, changed);
             // 页面级快照可能在账户切换或异步行情返回时过期。云端删除只能走明确的记录删除入口。
-            if(!allowDeletes&&!account.equals(LOCAL_ACCOUNT))changed=withoutDeletions(changed);
-            JSONObject merged=apply(current,changed,true);
+            JSONObject merged=applyLocalEdits(current,changed,allowDeletes||account.equals(LOCAL_ACCOUNT));
             for(String key:LOCAL)if(candidate.has(key)&&!equal(base.opt(key),candidate.opt(key)))put(merged,key,candidate.opt(key));
-            enqueue(db,account,diff(current,merged),mode);
+            if(!account.equals(LOCAL_ACCOUNT)) {
+                boolean logsChanged=!equal(current.opt("captureLogs"),merged.opt("captureLogs"));
+                enqueue(db,account,cloudDiff(current,merged,logsChanged&&cloudBase(account).optBoolean("supportsCaptureLogs")),mode);
+            }
             write(db,account,merged);db.setTransactionSuccessful();
         }finally{db.endTransaction();}
         CloudSync.schedule(context,account);
@@ -178,11 +180,26 @@ public final class WalletDatabase extends SQLiteOpenHelper {
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
         try {
             JSONObject local=readDocument(db,account),view=copy(cloud);
+            boolean supportsLogs=cloud.optBoolean("supportsCaptureLogs");
+            if(supportsLogs&&!cloudBase(account).optBoolean("supportsCaptureLogs")) {
+                // 首次协商成功才补传旧日志，已有云端数据优先。
+                JSONObject history=new JSONObject();put(history,"captureLogs",local.optJSONArray("captureLogs"));
+                JSONArray missing=new JSONArray();
+                java.util.Map<String,JSONObject> known=records(cloud,"captureLogs");
+                JSONArray logs=diff(new JSONObject(),cloudOnly(history));
+                for(int i=0;i<logs.length();i++) {
+                    JSONObject log=logs.optJSONObject(i);
+                    if(!known.containsKey(log.optString("id"))) missing.put(log);
+                }
+                if(missing.length()>0) enqueue(db,account,missing,"append");
+            }
             try(Cursor c=db.rawQuery("SELECT payload FROM outbox WHERE account=? ORDER BY seq",new String[]{account})) {
                 while(c.moveToNext())view=overlay(view,secure.decode(c.getString(0)));
             }
             view=WalletDefaults.ensureDefaults(view);
             for(String key:LOCAL)if(local.has(key))put(view,key,local.opt(key));
+            if(supportsLogs) mergeCaptureLogs(view,local);
+            else put(view,"captureLogs",local.optJSONArray("captureLogs"));
             ContentValues v=new ContentValues();v.put("cloud_base",secure.encode(cloud));v.put("epoch",epoch);v.put("cursor",cursor);
             v.put("last_sync",System.currentTimeMillis());v.put("error","");
             db.update("accounts",v,"account=?",new String[]{account});
@@ -263,7 +280,7 @@ public final class WalletDatabase extends SQLiteOpenHelper {
                 backup(LOCAL_ACCOUNT,"关联账户前");
                 JSONObject merged=copy(old);
                 // 已有云端记录优先；整批 seed 将当前持仓视作基线。
-                JSONArray missing=new JSONArray();JSONArray all=diff(new JSONObject(),cloudOnly(old));
+                JSONArray missing=new JSONArray();JSONArray all=cloudDiff(new JSONObject(),old,false);
                 for(int i=0;i<all.length();i++) {
                     JSONObject c=all.optJSONObject(i);
                     if(!records(cloud,c.optString("kind")).containsKey(c.optString("id")))missing.put(c);

@@ -109,7 +109,7 @@ export function buildApp(pool:pg.Pool,masterKey:string) {
     return transaction(pool,session.user_id,async db=>{
       const wallet=await Wallet.load(db,session.user_id,secrets);
       if(data.epoch!==undefined) wallet.assertEpoch(data.epoch);
-      return wallet.pull(data.cursor);
+      return {...wallet.pull(data.cursor), supportsCaptureLogs:true};
     });
   });
   app.post('/api/v1/backup/restore',async req=>{

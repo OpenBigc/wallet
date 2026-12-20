@@ -114,6 +114,26 @@ test('账单密钥只读取所属账户的有效账单，支持筛选、分页�
   assert.deepEqual((await call(concurrentPassword.json(),'GET',keyPath)).json(),{active:false});
 });
 
+test('识别记录仅同步白名单字段并按字段合并',async()=>{
+  const u=await account();
+  const log={id:'capture-1',capturedAt:'2026-12-20T14:00:00Z',triggerType:'automatic',triggerRule:'payment-page',status:'processing',imagePath:'/private/device/capture.jpg',pageInfo:{visibleText:'secret'},responseBodyRaw:'secret'};
+  const first=await push(u,[op([{kind:'captureLogs',id:log.id,value:log}])]);
+  assert.equal(first.statusCode,400);
+  const safe={id:log.id,capturedAt:log.capturedAt,triggerType:log.triggerType,triggerRule:log.triggerRule,status:log.status,summary:'识别中'};
+  assert.equal((await push(u,[op([{kind:'captureLogs',id:log.id,value:safe}])])).statusCode,200);
+  const updated={...safe,status:'success',amount:28,triggerRule:'remembered-page'};
+  const response=await push(u,[op([{kind:'captureLogs',id:log.id,value:updated,fields:['status','amount']}])]);
+  assert.equal(response.statusCode,200,response.body);
+  const page=(await call(u,'GET','/sync/pull?cursor=0')).json();
+  assert.equal(page.supportsCaptureLogs,true);
+  const record=page.changes.find((row:any)=>row.kind==='captureLogs').value;
+  assert.equal(record.triggerRule,'payment-page');assert.equal(record.status,'success');assert.equal(record.amount,28);
+  assert.ok(!('imagePath' in record));assert.ok(!('pageInfo' in record));assert.ok(!('responseBodyRaw' in record));
+  assert.equal((await push(u,[op([{kind:'captureLogs',id:'bad',value:{id:'bad',capturedAt:'2026-12-20',triggerType:'automatic',triggerRule:'invalid',status:'failed'}}])])).statusCode,400);
+  assert.equal((await push(u,[op([{kind:'captureLogs',id:'deleted',value:null}])])).statusCode,200);
+  assert.equal((await call(u,'GET','/sync/pull?cursor=0')).json().changes.find((row:any)=>row.id==='deleted').value,null);
+});
+
 test('独立账户、RLS、非法用户参数与密钥加密',async()=>{
   const a=await account(),b=await account();
   assert.equal((await push(a,[op([tx('a')])])).statusCode,200);

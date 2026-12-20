@@ -95,6 +95,7 @@ public final class CloudSync {
             epoch=page.optLong("epoch");cursor=page.optLong("nextCursor");
             snapshot=apply(snapshot,page.optJSONArray("changes"),false);
         }while(page.optBoolean("hasMore"));
+        put(snapshot,"supportsCaptureLogs",page.optBoolean("supportsCaptureLogs"));
         JSONObject result=new JSONObject();put(result,"snapshot",snapshot);put(result,"epoch",epoch);put(result,"cursor",cursor);
         return result;
     }
@@ -148,6 +149,16 @@ public final class CloudSync {
                     catch(ApiException error) { if(error.status<500)data.pendingRestore(account,null);throw error; }
                     return;
                 }
+                syncPending(account);
+                if(data.pendingCount(account)>0) syncPending(account);
+            } catch(Exception error) {
+                if(error instanceof ApiException&&((ApiException)error).code.equals("EPOCH_CHANGED"))data.staleEpoch(account);
+                else data.setError(account,error.getMessage()==null?"同步失败":error.getMessage());
+                throw error;
+            } finally {syncing=false;CloudSyncPlugin.changed();}
+        }
+    }
+    private void syncPending(String account) throws Exception {
                 while(data.pendingCount(account)>0) {
                     JSONArray operations=data.pending(account);JSONObject body=new JSONObject();
                     put(body,"deviceId",data.deviceId());put(body,"epoch",data.number(account,"epoch"));put(body,"operations",operations);
@@ -157,12 +168,6 @@ public final class CloudSync {
                 long cursor=data.number(account,"cursor");
                 JSONObject cloud=pull(account,data.cloudBase(account),cursor,cursor==0?0:data.number(account,"epoch"));
                 data.receive(account,cloud.optJSONObject("snapshot"),cloud.optLong("epoch"),cloud.optLong("cursor"));
-            } catch(Exception error) {
-                if(error instanceof ApiException&&((ApiException)error).code.equals("EPOCH_CHANGED"))data.staleEpoch(account);
-                else data.setError(account,error.getMessage()==null?"同步失败":error.getMessage());
-                throw error;
-            } finally {syncing=false;CloudSyncPlugin.changed();}
-        }
     }
     public JSONObject prepareRestore() throws Exception {
         synchronized(NETWORK_LOCK) {
