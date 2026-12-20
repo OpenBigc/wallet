@@ -1,14 +1,13 @@
 import React, { useMemo, useState, useEffect, useRef } from 'react';
 import { Transaction, Category, TransactionType } from '../types';
 import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, AreaChart, Area, XAxis, CartesianGrid, YAxis } from 'recharts';
-import { buildAnalysisSnapshot } from '../services/analysisEngine';
+import type { AnalysisPeriod as ViewMode } from '../services/analysisEngine';
+import { buildStatsPeriodData, buildStatsTrendData, getStatsPeriods } from '../services/statsPeriods';
 
 interface StatsProps {
   transactions: Transaction[];
   categories: Category[];
 }
-
-type ViewMode = 'week' | 'month' | 'year';
 
 const Stats: React.FC<StatsProps> = ({ transactions, categories }) => {
   const [viewMode, setViewMode] = useState<ViewMode>('month');
@@ -17,60 +16,7 @@ const Stats: React.FC<StatsProps> = ({ transactions, categories }) => {
   const scrollRef = useRef<HTMLDivElement>(null);
 
   // 1. Generate Periods based on ViewMode
-  const periods = useMemo(() => {
-    const today = new Date();
-    const list: { label: string; value: string; start: Date; end: Date }[] = [];
-    
-    // Generate last 12 units
-    for (let i = 0; i < 12; i++) {
-        const d = new Date();
-        let label = '';
-        let value = '';
-        let start = new Date();
-        let end = new Date();
-
-        if (viewMode === 'week') {
-            const day = today.getDay() || 7; // 1-7
-            d.setDate(today.getDate() - (day - 1) - (i * 7));
-            start = new Date(d);
-            start.setHours(0,0,0,0);
-            end = new Date(start);
-            end.setDate(end.getDate() + 6);
-            end.setHours(23,59,59,999);
-            
-            const startStr = `${start.getMonth()+1}/${start.getDate()}`;
-            const endStr = `${end.getMonth()+1}/${end.getDate()}`;
-            label = i === 0 ? '本周' : `${startStr}-${endStr}`;
-            value = `W-${start.getTime()}`;
-        } else if (viewMode === 'month') {
-            d.setMonth(today.getMonth() - i);
-            d.setDate(1);
-            start = new Date(d);
-            start.setHours(0,0,0,0);
-            end = new Date(start);
-            end.setMonth(end.getMonth() + 1);
-            end.setDate(0); 
-            end.setHours(23,59,59,999);
-
-            label = i === 0 ? '本月' : `${d.getFullYear()}年${d.getMonth() + 1}月`;
-            value = `M-${d.getFullYear()}-${d.getMonth()}`;
-        } else if (viewMode === 'year') {
-            d.setFullYear(today.getFullYear() - i);
-            d.setMonth(0, 1);
-            start = new Date(d);
-            start.setHours(0,0,0,0);
-            end = new Date(start);
-            end.setFullYear(end.getFullYear() + 1);
-            end.setDate(0);
-            end.setHours(23,59,59,999);
-
-            label = i === 0 ? '今年' : `${d.getFullYear()}年`;
-            value = `Y-${d.getFullYear()}`;
-        }
-        list.push({ label, value, start, end });
-    }
-    return list;
-  }, [viewMode]);
+  const periods = useMemo(() => getStatsPeriods(viewMode), [viewMode]);
 
   useEffect(() => {
       if (periods.length > 0) {
@@ -80,79 +26,18 @@ const Stats: React.FC<StatsProps> = ({ transactions, categories }) => {
   }, [periods]);
 
   // 2. Filter Transactions
-  const currentPeriodData = useMemo(() => {
-      const period = periods.find(p => p.value === selectedPeriod);
-      if (!period) return { transactions: [], totalIncome: 0, totalExpense: 0, period: null };
-
-      const filtered = transactions.filter(t => {
-          const d = new Date(t.date);
-          return d >= period.start && d <= period.end;
-      });
-
-      const totalIncome = filtered.filter(t => t.type === 'income').reduce((sum, t) => sum + t.amount, 0);
-      const totalExpense = filtered.filter(t => t.type === 'expense').reduce((sum, t) => sum + t.amount, 0);
-
-      return { transactions: filtered, totalIncome, totalExpense, period };
-  }, [selectedPeriod, periods, transactions]);
-
-  const analysis = useMemo(() => {
-      if (!currentPeriodData.period) {
-          return null;
-      }
-
-      const index = periods.findIndex((period) => period.value === selectedPeriod);
-      const previousPeriod = periods[index + 1];
-
-      return buildAnalysisSnapshot({
-          transactions,
-          categories,
-          period: viewMode,
-          range: currentPeriodData.period,
-          previousRange: previousPeriod ? { start: previousPeriod.start, end: previousPeriod.end } : undefined,
-      });
-  }, [categories, currentPeriodData.period, periods, selectedPeriod, transactions, viewMode]);
+  const period = periods.find(p => p.value === selectedPeriod);
+  const currentPeriodData = useMemo(
+      () => buildStatsPeriodData(transactions, categories, viewMode, period),
+      [transactions, categories, viewMode, period],
+  );
+  const { analysis } = currentPeriodData;
 
   // 3. Trend Data
-  const trendData = useMemo(() => {
-      if (!currentPeriodData.period) return [];
-      const { start, end } = currentPeriodData.period;
-      const data: any[] = [];
-      const isYearView = viewMode === 'year';
-
-      const map = new Map<string, { income: number; expense: number; label: string }>();
-
-      if (isYearView) {
-          for (let m = 0; m < 12; m++) {
-              const d = new Date(start.getFullYear(), m, 1);
-              const key = `${d.getFullYear()}-${m}`;
-              map.set(key, { income: 0, expense: 0, label: `${m+1}月` });
-          }
-      } else {
-          const curr = new Date(start);
-          while (curr <= end) {
-              const key = curr.toISOString().split('T')[0];
-              const label = `${curr.getDate()}日`; 
-              map.set(key, { income: 0, expense: 0, label });
-              curr.setDate(curr.getDate() + 1);
-          }
-      }
-
-      currentPeriodData.transactions.forEach(t => {
-          const d = new Date(t.date);
-          let key = '';
-          if (isYearView) key = `${d.getFullYear()}-${d.getMonth()}`;
-          else key = t.date;
-
-          if (map.has(key)) {
-              const item = map.get(key)!;
-              if (t.type === 'income') item.income += t.amount;
-              else item.expense += t.amount;
-          }
-      });
-
-      map.forEach((val) => data.push(val));
-      return data;
-  }, [currentPeriodData, viewMode]);
+  const trendData = useMemo(
+      () => period ? buildStatsTrendData(currentPeriodData.transactions, period, viewMode) : [],
+      [currentPeriodData, period, viewMode],
+  );
 
   // 4. Category Data
   const categoryData = useMemo(() => {
