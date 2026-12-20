@@ -250,7 +250,7 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
         }
 
         String packageValue = packageName.toString();
-        List<String> texts = collectNodeTexts(root);
+        List<String> texts = collectNodeTexts(root, false);
         String matchedBy = "";
         if (PaymentPageDetector.isPaymentSuccessPage(texts)) {
             matchedBy = "payment-page";
@@ -319,27 +319,49 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
     }
 
     /** 手动截图前记录页面特征；已能自动识别的页面不再询问。 */
-    private PageSnapshot capturePageSnapshot() {
-        if (!paymentAutoCaptureEnabled || appFilter == null) {
-            return null;
-        }
+    private PageSnapshot capturePageSnapshot(JSONObject info) {
+        safePut(info, "autoEnabled", paymentAutoCaptureEnabled);
+        safePut(info, "observedAt", System.currentTimeMillis());
         AccessibilityNodeInfo root = getRootInActiveWindow();
-        if (root == null || !appFilter.isCandidate(root.getPackageName())) {
+        if (root == null) {
+            safePut(info, "error", "未获取到活动窗口");
             return null;
         }
-        String packageName = root.getPackageName().toString();
-        if (!PaymentPageDetector.supportsRememberedPages(packageName)) {
-            return null;
+        String pkg = toText(root.getPackageName());
+        String activity = activityFor(pkg);
+        safePut(info, "packageName", pkg);
+        safePut(info, "activityName", activity);
+        safePut(info, "rootClass", toText(root.getClassName()));
+        boolean candidate = appFilter != null && appFilter.isCandidate(root.getPackageName());
+        safePut(info, "candidate", candidate);
+        String label = appFilter == null ? pkg : appFilter.resolveAppLabel(pkg);
+        safePut(info, "appLabel", label);
+        String structure = buildStructureFingerprint(root);
+        safePut(info, "structureFingerprint", structure);
+        List<String> texts = collectNodeTexts(root, true);
+        boolean supported = PaymentPageDetector.supportsRememberedPages(pkg);
+        boolean remembered = RememberedPageStore.matches(RememberedPageStore.cached(), pkg, activity, structure);
+        boolean payment = PaymentPageDetector.isPaymentSuccessPage(texts);
+        safePut(info, "rememberedSupported", supported);
+        safePut(info, "rememberedMatch", remembered);
+        safePut(info, "paymentMatch", payment);
+        safePut(info, "hasTitle", texts.stream().anyMatch(PaymentPageDetector::isSuccessTitle));
+        safePut(info, "hasDoneAction", texts.stream().anyMatch(PaymentPageDetector::isDoneAction));
+        safePut(info, "hasAmount", PaymentPageDetector.hasAmount(texts));
+        safePut(info, "gate", autoCaptureGate.currentState(PaymentPageDetector.fingerprint(pkg, texts), System.currentTimeMillis()));
+        org.json.JSONArray visible = new org.json.JSONArray();
+        int remaining = 8192;
+        for (String text : texts) {
+            if (remaining == 0) break;
+            int length = Math.min(remaining, text.length());
+            visible.put(text.substring(0, length));
+            remaining -= length;
+            if (length < text.length()) safePut(info, "truncated", true);
         }
-        String activityName = activityFor(packageName);
-        String structureFingerprint = buildStructureFingerprint(root);
-        if (
-            RememberedPageStore.matches(RememberedPageStore.cached(), packageName, activityName, structureFingerprint) ||
-            PaymentPageDetector.isPaymentSuccessPage(collectNodeTexts(root))
-        ) {
-            return null;
-        }
-        return new PageSnapshot(packageName, activityName, structureFingerprint, appFilter.resolveAppLabel(packageName));
+        if (visible.length() < texts.size()) safePut(info, "truncated", true);
+        safePut(info, "visibleTexts", visible);
+        if (!paymentAutoCaptureEnabled || !candidate || !supported || remembered || payment) return null;
+        return new PageSnapshot(pkg, activity, structure, label);
     }
 
     private void promptRememberPage(PageSnapshot snapshot) {
@@ -361,7 +383,7 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
         });
     }
 
-    private List<String> collectNodeTexts(AccessibilityNodeInfo root) {
+    private List<String> collectNodeTexts(AccessibilityNodeInfo root, boolean forDiagnostics) {
         List<String> texts = new ArrayList<>();
         ArrayDeque<AccessibilityNodeInfo> nodes = new ArrayDeque<>();
         ArrayDeque<Integer> depths = new ArrayDeque<>();
@@ -372,7 +394,7 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
             AccessibilityNodeInfo node = nodes.pop();
             int depth = depths.pop();
             visited++;
-            if (node.isVisibleToUser()) {
+            if (node.isVisibleToUser() && (!forDiagnostics || (!node.isPassword() && !node.isEditable()))) {
                 addText(texts, node.getText());
                 addText(texts, node.getContentDescription());
             }
@@ -440,7 +462,10 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
         }
 
         Log.i(TAG, "Taking screenshot immediately, reason=" + reason);
-        PageSnapshot snapshot = pendingCaptureManual ? capturePageSnapshot() : null;
+        boolean manual = pendingCaptureManual;
+        String rule = manual ? "" : reason;
+        JSONObject page = manual ? new JSONObject() : null;
+        PageSnapshot snapshot = manual ? readManualPage(page) : null;
         takeScreenshot(
             Display.DEFAULT_DISPLAY,
             getMainExecutor(),
@@ -453,7 +478,7 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
                         updateFailure(AccessibilityCaptureService.this, "截图服务不可用，请稍后重试");
                         return;
                     }
-                    executor.execute(() -> handleScreenshotSuccess(screenshotResult, snapshot));
+                    executor.execute(() -> handleScreenshotSuccess(screenshotResult, snapshot, rule, page));
                 }
 
                 @Override
@@ -464,29 +489,38 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
                         updateFailure(AccessibilityCaptureService.this, resolveScreenshotError(errorCode));
                         return;
                     }
-                    executor.execute(() -> handleScreenshotFailure(errorCode));
+                    executor.execute(() -> handleScreenshotFailure(errorCode, rule, page));
                 }
             }
         );
     }
 
-    private void handleScreenshotSuccess(ScreenshotResult screenshotResult, PageSnapshot snapshot) {
+    private PageSnapshot readManualPage(JSONObject page) {
+        try {
+            return capturePageSnapshot(page);
+        } catch (RuntimeException ignored) {
+            safePut(page, "error", "页面信息不完整");
+            return null;
+        }
+    }
+
+    private void handleScreenshotSuccess(ScreenshotResult screenshotResult, PageSnapshot snapshot, String rule, JSONObject page) {
         try {
             byte[] pngBytes = screenshotToPng(screenshotResult);
-            JSONObject transaction = processingEngine.processCapture(pngBytes);
+            JSONObject transaction = processingEngine.processCapture(pngBytes, rule, page);
             if (transaction != null && snapshot != null) {
                 mainHandler.post(() -> promptRememberPage(snapshot));
             }
         } catch (Exception exception) {
             Log.e(TAG, "Accessibility screenshot processing failed", exception);
-            processingEngine.recordFailure("pre_capture", resolveExceptionMessage(exception));
+            processingEngine.recordFailure("pre_capture", resolveExceptionMessage(exception), "", rule, page);
         } finally {
             finishCapture();
         }
     }
 
-    private void handleScreenshotFailure(int errorCode) {
-        processingEngine.recordFailure("pre_capture", resolveScreenshotError(errorCode));
+    private void handleScreenshotFailure(int errorCode, String rule, JSONObject page) {
+        processingEngine.recordFailure("pre_capture", resolveScreenshotError(errorCode), "", rule, page);
         finishCapture();
     }
 

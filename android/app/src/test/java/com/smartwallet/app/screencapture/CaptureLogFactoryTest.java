@@ -9,6 +9,22 @@ import org.junit.Test;
 public class CaptureLogFactoryTest {
 
     @Test
+    public void preservesTriggerAndManualSnapshotOnFailures() throws Exception {
+        CaptureLogFactory factory = new CaptureLogFactory();
+        JSONObject page = new JSONObject().put("packageName", "test.app");
+        JSONObject manual = factory.createFailureLog("pre_capture", "失败", "", "", page);
+        assertEquals("manual", manual.getString("triggerType"));
+        assertEquals("test.app", manual.getJSONObject("pageInfo").getString("packageName"));
+        for (String rule : new String[]{"payment-page", "remembered-page"}) {
+            JSONObject pending = factory.createPendingLog("", rule, null);
+            JSONObject failed = factory.createUnexpectedFailureLog(pending, "失败");
+            assertEquals("automatic", failed.getString("triggerType"));
+            assertEquals(rule, failed.getString("triggerRule"));
+            assertTrue(!failed.has("pageInfo"));
+        }
+    }
+
+    @Test
     public void createPendingLogKeepsRetryImagePathAndAssignsFreshMetadata() {
         CaptureLogFactory factory = new CaptureLogFactory(() -> 0L, () -> "retry-log-id");
 

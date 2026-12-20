@@ -39,16 +39,16 @@ public final class CaptureProcessingEngine {
     }
 
     /** @return 入账的交易，识别失败返回 null */
-    public JSONObject processCapture(byte[] pngBytes) {
-        return processCaptureBytes(pngBytes, saveCaptureImage(pngBytes));
+    public JSONObject processCapture(byte[] pngBytes, String triggerRule, JSONObject pageInfo) {
+        return processCaptureBytes(pngBytes, saveCaptureImage(pngBytes), triggerRule, pageInfo);
     }
 
-    public void retrySavedCapture(String imagePath, File imageFile) {
+    public void retrySavedCapture(String imagePath, File imageFile, JSONObject pageInfo) {
         try {
-            processCaptureBytes(readImageBytes(imageFile), imagePath);
+            processCaptureBytes(readImageBytes(imageFile), imagePath, "", pageInfo);
         } catch (Exception exception) {
             Log.e(TAG, "Retry capture analysis failed before request", exception);
-            recordFailure("retry_prepare", "原图不可用", imagePath);
+            recordFailure("retry_prepare", "原图不可用", imagePath, "", pageInfo);
         }
     }
 
@@ -61,15 +61,19 @@ public final class CaptureProcessingEngine {
     }
 
     public void recordFailure(String failureStage, String failureReason, String imagePath) {
-        repository().upsertCaptureLog(captureLogFactory.createFailureLog(failureStage, failureReason, imagePath));
+        recordFailure(failureStage, failureReason, imagePath, "", null);
+    }
+
+    public void recordFailure(String failureStage, String failureReason, String imagePath, String triggerRule, JSONObject pageInfo) {
+        repository().upsertCaptureLog(captureLogFactory.createFailureLog(failureStage, failureReason, imagePath, triggerRule, pageInfo));
         updateError(failureReason == null || failureReason.isEmpty() ? "截图失败" : failureReason);
     }
 
-    private JSONObject processCaptureBytes(byte[] pngBytes, String imagePath) {
+    private JSONObject processCaptureBytes(byte[] pngBytes, String imagePath, String triggerRule, JSONObject pageInfo) {
         captureAccount.set(WalletRepository.getInstance(appContext));
         JSONObject captureLog = null;
         try {
-            captureLog = captureLogFactory.createPendingLog(imagePath);
+            captureLog = captureLogFactory.createPendingLog(imagePath, triggerRule, pageInfo);
             repository().upsertCaptureLog(captureLog);
             emitStatus();
             NotificationHelper.showCaptureProcessing(appContext);

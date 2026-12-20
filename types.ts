@@ -31,6 +31,16 @@ export type CaptureAttemptStatus = 'processing' | 'success' | 'failed';
 export interface CaptureAttemptLog {
   id: string;
   capturedAt: string;
+  triggerType?: 'manual' | 'automatic';
+  triggerRule?: string;
+  pageInfo?: {
+    appLabel?: string;
+    packageName?: string;
+    activityName?: string;
+    error?: string;
+    visibleTexts?: string[];
+    [key: string]: unknown;
+  };
   status: CaptureAttemptStatus;
   failureStage?: string;
   failureReason?: string;

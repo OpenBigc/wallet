@@ -33,7 +33,15 @@ public class CaptureLogFactory {
     }
 
     public JSONObject createPendingLog(String imagePath) {
+        return createPendingLog(imagePath, "", null);
+    }
+
+    public JSONObject createPendingLog(String imagePath, String triggerRule, JSONObject pageInfo) {
         JSONObject log = new JSONObject();
+        boolean manual = triggerRule == null || triggerRule.isEmpty();
+        safePut(log, "triggerType", manual ? "manual" : "automatic");
+        if (!manual) safePut(log, "triggerRule", triggerRule);
+        if (manual && pageInfo != null) safePut(log, "pageInfo", pageInfo);
         safePut(log, "id", idProvider.next());
         safePut(log, "capturedAt", formatTimestamp(timeProvider.now()));
         safePut(log, "status", "processing");
@@ -74,14 +82,15 @@ public class CaptureLogFactory {
     }
 
     public JSONObject createFailureLog(String failureStage, String failureReason, String imagePath) {
-        JSONObject failureLog = new JSONObject();
-        safePut(failureLog, "id", idProvider.next());
-        safePut(failureLog, "capturedAt", formatTimestamp(timeProvider.now()));
+        return createFailureLog(failureStage, failureReason, imagePath, "", null);
+    }
+
+    public JSONObject createFailureLog(String failureStage, String failureReason, String imagePath, String triggerRule, JSONObject pageInfo) {
+        JSONObject failureLog = createPendingLog(imagePath, triggerRule, pageInfo);
         safePut(failureLog, "status", "failed");
         safePut(failureLog, "failureStage", failureStage == null || failureStage.isEmpty() ? "pre_capture" : failureStage);
         safePut(failureLog, "failureReason", failureReason == null || failureReason.isEmpty() ? "截图失败" : failureReason);
         safePut(failureLog, "summary", failureReason == null || failureReason.isEmpty() ? "截图失败" : failureReason);
-        safePut(failureLog, "imagePath", imagePath == null ? "" : imagePath);
         safePut(failureLog, "responseBodyRaw", "");
         safePut(failureLog, "assistantReplyRaw", "");
         return failureLog;

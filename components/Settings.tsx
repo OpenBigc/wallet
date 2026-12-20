@@ -576,7 +576,9 @@ const Settings: React.FC<SettingsProps> = ({
                       const title =
                         log.status === 'failed'
                           ? log.failureReason || '截图识别失败'
-                          : log.merchantName || log.summary || '截图自动记账';
+                          : log.merchantName || log.summary || '截图识别';
+                      const trigger = log.triggerType === 'automatic' ? '自动识别' : log.triggerType === 'manual' ? '手动识别' : '未记录';
+                      const rule = log.triggerRule === 'payment-page' ? '支付成功页' : log.triggerRule === 'remembered-page' ? '已记住的页面' : log.triggerRule;
                       const detailLine =
                         log.status === 'failed'
                           ? `${new Date(log.capturedAt).toLocaleString('zh-CN')} · 未入账`
@@ -603,6 +605,7 @@ const Settings: React.FC<SettingsProps> = ({
                                   )}
                                 </div>
                                 <p className="text-xs text-secondary break-words">{detailLine}</p>
+                                {log.triggerType && <p className="text-xs text-secondary">{[trigger, rule || log.pageInfo?.appLabel].filter(Boolean).join(' · ')}</p>}
                               </div>
                             </button>
                             <div className="flex flex-shrink-0 items-center gap-2">
@@ -634,6 +637,8 @@ const Settings: React.FC<SettingsProps> = ({
                           {isExpanded && (
                             <div className="mt-4 space-y-4 border-t border-zinc-200 pt-4">
                               <div className="grid gap-3 sm:grid-cols-2">
+                                <LogMeta label="触发方式" value={trigger} />
+                                {rule && <LogMeta label="触发规则" value={rule} />}
                                 <LogMeta
                                   label="状态"
                                   value={log.status === 'success' ? '已创建交易' : log.status === 'failed' ? '未入账' : '处理中'}
@@ -643,6 +648,12 @@ const Settings: React.FC<SettingsProps> = ({
                                 {log.failureStage && <LogMeta label="失败阶段" value={log.failureStage} />}
                               </div>
 
+                              {log.pageInfo && (
+                                <details>
+                                  <summary className="cursor-pointer text-sm font-semibold text-primary">页面诊断</summary>
+                                  <LogPanel title="页面快照" content={JSON.stringify(log.pageInfo, null, 2)} />
+                                </details>
+                              )}
                               {log.imagePath && (
                                 <div>
                                   <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-secondary">截图</p>

@@ -184,12 +184,12 @@ public class ScreenCaptureBookkeepingPlugin extends Plugin {
 
         File imageFile = processingEngine.resolveCaptureImageFile(imagePath);
         if (imageFile == null || !imageFile.exists() || !imageFile.isFile()) {
-            processingEngine.recordFailure("retry_prepare", "原图不可用", imagePath);
+            processingEngine.recordFailure("retry_prepare", "原图不可用", imagePath, "", captureLog.optJSONObject("pageInfo"));
             call.resolve(buildStatus());
             return;
         }
 
-        retryExecutor.execute(() -> processingEngine.retrySavedCapture(imagePath, imageFile));
+        retryExecutor.execute(() -> processingEngine.retrySavedCapture(imagePath, imageFile, captureLog.optJSONObject("pageInfo")));
         call.resolve(buildStatus());
     }
 

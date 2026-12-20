@@ -15,6 +15,14 @@ public final class AutoCaptureGate {
     private boolean armed = true;
     private long lastTriggeredAt = 0L;
 
+    /** 只读快照，手动排查不改变自动触发状态。 */
+    public synchronized String currentState(String fingerprint, long now) {
+        if (!armed) return "等待离开页面";
+        if (lastTriggeredAt > 0L && now - lastTriggeredAt < MIN_INTERVAL_MS) return "触发间隔不足";
+        if (recentFingerprints.contains(fingerprint)) return "近期已识别";
+        return "可触发";
+    }
+
     public synchronized boolean tryAcquire(String fingerprint, long now) {
         if (!armed) {
             return false;
