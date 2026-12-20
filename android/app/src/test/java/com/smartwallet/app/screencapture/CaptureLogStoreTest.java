@@ -7,6 +7,15 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 public class CaptureLogStoreTest {
+    @Test
+    public void sharedImageSurvivesUntilLastRetryIsRemoved() throws Exception {
+        JSONArray logs = new JSONArray()
+            .put(new JSONObject().put("imagePath", "retry.png"))
+            .put(new JSONObject().put("imagePath", "retry.png"))
+            .put(new JSONObject().put("imagePath", "old.png"));
+        assertEquals(java.util.Collections.singleton("old.png"), CaptureLogStore.prune(logs, 1).unreferencedImages());
+        assertEquals(2, CaptureLogStore.prune(logs, 0).unreferencedImages().size());
+    }
 
     @Test
     public void pruneKeepsLatestLogsAndReturnsOverflow() throws Exception {

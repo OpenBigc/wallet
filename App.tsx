@@ -19,7 +19,6 @@ import {
   FundQuoteSourceTestResult,
   LLMConfig,
   LLMConfigTestResult,
-  RecurringFrequency,
   RecurringProfile,
   Transaction,
   WalletBackupData,
@@ -38,7 +37,6 @@ import {
   buildDefaultSnapshot,
   consumePendingNativeDeepLink,
   defaultAutoBookkeepingSettings,
-  deleteNativeRecurringProfile,
   deleteNativeTransaction,
   getNativeAutoBookkeepingStatus,
   hasLegacyWebStorage,
@@ -51,7 +49,6 @@ import {
   removeNativeRememberedPage,
   saveNativeCategory,
   saveNativeLlmConfig,
-  saveNativeRecurringProfile,
   saveNativeSnapshot,
   saveNativeTransaction,
   saveWebSnapshot,
@@ -71,7 +68,7 @@ import {
 } from './services/walletStore';
 import { mergeBackupData } from './services/dataBackup';
 import { calculateCashBalance } from './services/cashBalance';
-import { getExternalBills, isExternalBillCategory } from './services/externalBills';
+import { getExternalBills } from './services/externalBills';
 import { Cloud, getCloudStatus } from './services/cloudSync';
 import { getNativeAccountId } from './services/nativeScope';
 import {
@@ -163,61 +160,6 @@ const App: React.FC = () => {
     if (llmConfigPendingRef.current === 0) setLlmConfig(snapshot.llmConfig);
     setAppSettings(snapshot.appSettings);
     setAutoBookkeepingSettings(snapshot.autoBookkeepingSettings);
-  }, []);
-
-  const calculateNextDate = (dateStr: string, frequency: RecurringFrequency): string => {
-    const date = new Date(dateStr);
-    switch (frequency) {
-      case 'daily':
-        date.setDate(date.getDate() + 1);
-        break;
-      case 'weekly':
-        date.setDate(date.getDate() + 7);
-        break;
-      case 'monthly': {
-        const currentMonth = date.getMonth();
-        date.setMonth(currentMonth + 1);
-        if (date.getMonth() !== (currentMonth + 1) % 12) {
-          date.setDate(0);
-        }
-        break;
-      }
-      case 'yearly':
-        date.setFullYear(date.getFullYear() + 1);
-        break;
-    }
-    return date.toISOString().split('T')[0];
-  };
-
-  const processRecurringTransactions = useCallback((profiles: RecurringProfile[], currentTransactions: Transaction[]) => {
-    const today = new Date().toISOString().split('T')[0];
-    const newTransactions: Transaction[] = [];
-    const existingIds = new Set(currentTransactions.map(transaction => transaction.id));
-    const updatedProfiles = profiles.map((profile) => ({ ...profile }));
-    let hasUpdates = false;
-
-    updatedProfiles.forEach((profile) => {
-      if (!isExternalBillCategory(profile.type, profile.categoryId)) return;
-      while (profile.nextDueDate <= today) {
-        hasUpdates = true;
-        const executionId = 'recurring:' + profile.id + ':' + profile.nextDueDate;
-        if (!existingIds.has(executionId)) newTransactions.push({
-          id: executionId,
-          amount: profile.amount,
-          type: profile.type,
-          categoryId: profile.categoryId,
-          date: profile.nextDueDate,
-          note: `(自动) ${profile.note}`,
-          createdBy: 'recurring',
-          createdAt: new Date().toISOString(),
-          updatedAt: new Date().toISOString(),
-        });
-        existingIds.add(executionId);
-        profile.nextDueDate = calculateNextDate(profile.nextDueDate, profile.frequency);
-      }
-    });
-
-    return { hasUpdates, updatedProfiles, newTransactions };
   }, []);
 
   const buildCurrentSnapshot = useCallback(
@@ -571,32 +513,19 @@ const App: React.FC = () => {
 
   const resolveSnapshotOnLoad = useCallback(
     async (snapshot: WalletSnapshot) => {
-      const recurringResult = processRecurringTransactions(snapshot.recurringProfiles, snapshot.transactions);
-      let updatedSnapshot = normalizeSnapshot(
-        recurringResult.hasUpdates
-          ? {
-              ...snapshot,
-              transactions: [...recurringResult.newTransactions, ...snapshot.transactions],
-              recurringProfiles: recurringResult.updatedProfiles,
-            }
-          : snapshot,
-      );
-
-      const assetRecurringResult = await processAssetRecurringPlans(updatedSnapshot);
-      updatedSnapshot = assetRecurringResult.snapshot;
-
-      if (!recurringResult.hasUpdates && !assetRecurringResult.hasUpdates) {
+      const assetRecurringResult = await processAssetRecurringPlans(snapshot);
+      if (!assetRecurringResult.hasUpdates) {
         return snapshot;
       }
 
       if (runningInAndroid) {
-        return saveNativeSnapshot(updatedSnapshot);
+        return saveNativeSnapshot(assetRecurringResult.snapshot);
       }
 
-      saveWebSnapshot(updatedSnapshot);
-      return updatedSnapshot;
+      saveWebSnapshot(assetRecurringResult.snapshot);
+      return assetRecurringResult.snapshot;
     },
-    [processAssetRecurringPlans, processRecurringTransactions, runningInAndroid],
+    [processAssetRecurringPlans, runningInAndroid],
   );
 
   const refreshAutoBookkeepingStatus = useCallback(async () => {
@@ -772,7 +701,7 @@ const App: React.FC = () => {
   }, [assetSyncNotice]);
 
   useEffect(() => {
-    if (!isInitialized || isHydratingRef.current || runningInAndroid) {
+    if (!isInitialized || !hasLoadedRef.current || isHydratingRef.current || runningInAndroid) {
       return;
     }
 
@@ -831,57 +760,6 @@ const App: React.FC = () => {
   const handleCloseAddModal = () => {
     setIsAddModalOpen(false);
     setEditingTransaction(null);
-  };
-
-  const handleAddRecurring = async (data: Omit<RecurringProfile, 'id' | 'nextDueDate'>) => {
-    const newProfile: RecurringProfile = {
-      id: uuidv4(),
-      nextDueDate: data.startDate,
-      ...data,
-    };
-    const today = new Date().toISOString().split('T')[0];
-
-    if (newProfile.nextDueDate <= today) {
-      const result = processRecurringTransactions([newProfile], transactions);
-      if (result.hasUpdates) {
-        if (runningInAndroid) {
-          applySnapshot(
-            await saveNativeSnapshot(
-              normalizeSnapshot({
-                ...buildCurrentSnapshot(),
-                transactions: [...result.newTransactions, ...transactions],
-                recurringProfiles: [...recurringProfiles, result.updatedProfiles[0]],
-              }),
-            ),
-          );
-          return;
-        }
-
-        setTransactions((previous) => [...result.newTransactions, ...previous]);
-        setRecurringProfiles((previous) => [...previous, result.updatedProfiles[0]]);
-        return;
-      }
-    }
-
-    if (runningInAndroid) {
-      applySnapshot(await saveNativeRecurringProfile(newProfile));
-      return;
-    }
-
-    setRecurringProfiles((previous) => [...previous, newProfile]);
-  };
-
-  const handleDeleteRecurring = async (id: string) => {
-    if (!window.confirm('确定要删除此规则吗？')) {
-      return;
-    }
-
-    if (runningInAndroid) {
-      applySnapshot(await deleteNativeRecurringProfile(id));
-      return;
-    }
-
-    setRecurringProfiles((previous) => previous.filter((profile) => profile.id !== id));
   };
 
   const handleDeleteTransaction = async (id: string) => {
@@ -1462,7 +1340,6 @@ const App: React.FC = () => {
             onUpdateAppSettings={handleUpdateAppSettings}
             onTestFundQuoteSource={handleTestFundQuoteSource}
             onImport={handleImportBackup}
-            onDeleteRecurring={handleDeleteRecurring}
             onOpenAccessibilitySettings={handleOpenAccessibilitySettings}
             onTogglePaymentAutoCapture={handleTogglePaymentAutoCapture}
             onRemoveRememberedPage={handleRemoveRememberedPage}
@@ -1559,7 +1436,6 @@ const App: React.FC = () => {
         onAdd={handleAddTransaction}
         onUpdate={handleUpdateTransaction}
         onDelete={handleDeleteTransaction}
-        onAddRecurring={handleAddRecurring}
         categories={categories}
         onAddCategory={handleAddCategory}
         editData={editingTransaction}

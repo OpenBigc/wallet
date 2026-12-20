@@ -113,24 +113,6 @@ public class WalletRepository {
         }
     }
 
-    public JSONObject upsertRecurringProfile(JSONObject profile) {
-        synchronized (lock) {
-            JSONObject store = readStoreLocked();
-            safePut(store, "recurringProfiles", upsertById(store.optJSONArray("recurringProfiles"), profile, false));
-            writeStoreLocked(store);
-            return cloneObject(store);
-        }
-    }
-
-    public JSONObject deleteRecurringProfile(String id) {
-        synchronized (lock) {
-            JSONObject store = readStoreLocked();
-            safePut(store, "recurringProfiles", removeById(store.optJSONArray("recurringProfiles"), id));
-            writeStoreLocked(store, true);
-            return cloneObject(store);
-        }
-    }
-
     public JSONObject saveLlmConfig(JSONObject llmConfig) {
         synchronized (lock) {
             JSONObject store = readStoreLocked();
@@ -561,18 +543,7 @@ public class WalletRepository {
     private void applyCaptureLogRetention(JSONObject store) {
         CaptureLogStore.PruneResult pruneResult = CaptureLogStore.prune(store.optJSONArray("captureLogs"), MAX_CAPTURE_LOGS);
         safePut(store, "captureLogs", pruneResult.getKeptLogs());
-        deleteCaptureLogAssets(pruneResult.getRemovedLogs());
-    }
-
-    private void deleteCaptureLogAssets(JSONArray removedLogs) {
-        JSONArray logs = cloneArray(removedLogs);
-        for (int index = 0; index < logs.length(); index++) {
-            JSONObject log = logs.optJSONObject(index);
-            if (log == null) {
-                continue;
-            }
-            deleteCaptureLogImage(log.optString("imagePath", ""));
-        }
+        for (String path : pruneResult.unreferencedImages()) deleteCaptureLogImage(path);
     }
 
     private void deleteCaptureLogImage(String imagePath) {

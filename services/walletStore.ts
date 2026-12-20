@@ -60,8 +60,6 @@ interface WalletDataPlugin {
   deleteTransaction(options: { accountId?: string; id: string }): Promise<WalletSnapshot>;
   replaceTransactions(options: { accountId?: string; transactions: Transaction[] }): Promise<WalletSnapshot>;
   upsertCategory(options: { accountId?: string; category: Category }): Promise<WalletSnapshot>;
-  upsertRecurringProfile(options: { accountId?: string; recurringProfile: RecurringProfile }): Promise<WalletSnapshot>;
-  deleteRecurringProfile(options: { accountId?: string; id: string }): Promise<WalletSnapshot>;
   saveLlmConfig(options: { accountId?: string; llmConfig: LLMConfig }): Promise<WalletSnapshot>;
   upsertAssetHolding(options: { accountId?: string; assetHolding: AssetHolding }): Promise<WalletSnapshot>;
   deleteAssetHolding(options: { accountId?: string; id: string }): Promise<WalletSnapshot>;
@@ -380,16 +378,18 @@ const normalizeAppSettings = (appSettings?: Partial<AppSettings> | Record<string
 
 const parseStoredValue = <T>(key: string, fallback: T): T => {
   const raw = localStorage.getItem(key);
-  if (!raw) {
-    return fallback;
-  }
+  if (raw === null) return fallback;
 
+  let parsed: unknown;
   try {
-    return JSON.parse(raw) as T;
-  } catch (error) {
-    console.error(`Failed to parse ${key}`, error);
-    return fallback;
+    parsed = JSON.parse(raw);
+  } catch {
+    throw new Error(`本地数据解析失败：${key}`);
   }
+  if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed) !== Array.isArray(fallback)) {
+    throw new Error(`本地数据格式异常：${key}`);
+  }
+  return parsed as T;
 };
 
 export const loadWebSnapshot = (): WalletSnapshot => {
@@ -481,12 +481,6 @@ export const deleteNativeTransaction = async (id: string) =>
 
 export const replaceNativeTransactions = async (transactions: Transaction[]) =>
   normalizeSnapshot(await WalletData.replaceTransactions({ accountId: getNativeAccountId(), transactions }));
-
-export const saveNativeRecurringProfile = async (recurringProfile: RecurringProfile) =>
-  normalizeSnapshot(await WalletData.upsertRecurringProfile({ accountId: getNativeAccountId(), recurringProfile }));
-
-export const deleteNativeRecurringProfile = async (id: string) =>
-  normalizeSnapshot(await WalletData.deleteRecurringProfile({ accountId: getNativeAccountId(), id }));
 
 export const saveNativeCategory = async (category: Category) =>
   normalizeSnapshot(await WalletData.upsertCategory({ accountId: getNativeAccountId(), category }));

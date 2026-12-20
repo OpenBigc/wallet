@@ -2,6 +2,9 @@ package com.smartwallet.app.screencapture;
 
 import org.json.JSONArray;
 import org.json.JSONException;
+import org.json.JSONObject;
+import java.util.HashSet;
+import java.util.Set;
 
 public final class CaptureLogStore {
 
@@ -47,6 +50,22 @@ public final class CaptureLogStore {
 
         public JSONArray getKeptLogs() {
             return keptLogs;
+        }
+
+        public Set<String> unreferencedImages() {
+            Set<String> paths = imagePaths(removedLogs);
+            paths.removeAll(imagePaths(keptLogs));
+            return paths;
+        }
+
+        private static Set<String> imagePaths(JSONArray logs) {
+            Set<String> paths = new HashSet<>();
+            for (int i = 0; i < logs.length(); i++) {
+                JSONObject log = logs.optJSONObject(i);
+                String path = log == null ? "" : log.optString("imagePath", "");
+                if (!path.isEmpty()) paths.add(path);
+            }
+            return paths;
         }
 
         public JSONArray getRemovedLogs() {

@@ -94,34 +94,6 @@ public class WalletDataPlugin extends Plugin {
     }
 
     @PluginMethod
-    public void upsertRecurringProfile(PluginCall call) {
-        try {
-        JSObject recurringProfile = call.getObject("recurringProfile");
-        if (recurringProfile == null) {
-            call.reject("recurringProfile is required");
-            return;
-        }
-        call.resolve(toJsObject(repository(call).upsertRecurringProfile(recurringProfile)));
-        } catch (Exception exception) {
-            call.reject(exception.getMessage() == null ? "数据保存失败" : exception.getMessage());
-        }
-    }
-
-    @PluginMethod
-    public void deleteRecurringProfile(PluginCall call) {
-        try {
-        String id = call.getString("id");
-        if (id == null || id.isEmpty()) {
-            call.reject("id is required");
-            return;
-        }
-        call.resolve(toJsObject(repository(call).deleteRecurringProfile(id)));
-        } catch (Exception exception) {
-            call.reject(exception.getMessage() == null ? "数据保存失败" : exception.getMessage());
-        }
-    }
-
-    @PluginMethod
     public void saveLlmConfig(PluginCall call) {
         try {
         JSObject llmConfig = call.getObject("llmConfig");

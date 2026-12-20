@@ -1,6 +1,20 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { DEFAULT_CAPTURE_PROMPT, normalizeSnapshot } from './walletStore';
+import { DEFAULT_CAPTURE_PROMPT, loadWebSnapshot, normalizeSnapshot } from './walletStore';
+
+describe('本机旧账本读取', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it.each(['', '{', 'null', '{}'])('损坏的集合不能回退为空账本：%s', raw => {
+    vi.stubGlobal('localStorage', { getItem: () => raw });
+    expect(loadWebSnapshot).toThrow('本地数据');
+  });
+
+  it('从未保存时允许初始化', () => {
+    vi.stubGlobal('localStorage', { getItem: () => null });
+    expect(loadWebSnapshot().transactions).toEqual([]);
+  });
+});
 
 const PREVIOUS_DEFAULT_CAPTURE_PROMPT = [
   '你正在分析一张付款、收款或退款结果截图。',

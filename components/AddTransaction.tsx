@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
-import { X, Check, Calendar, Plus, ChevronLeft, Repeat, Pencil, Trash2, Calculator } from 'lucide-react';
-import { TransactionType, Category, RecurringFrequency, Transaction } from '../types';
+import { X, Check, Calendar, Plus, ChevronLeft, Pencil, Trash2, Calculator } from 'lucide-react';
+import { TransactionType, Category, Transaction } from '../types';
 import { getIconComponent, COLORS } from '../constants';
 import { v4 as uuidv4 } from 'uuid';
 import CalculatorKeyboard from './CalculatorKeyboard';
@@ -13,7 +13,6 @@ interface AddTransactionProps {
   onAdd: (data: Omit<Transaction, 'id'>, id: string) => Promise<void> | void;
   onUpdate?: (id: string, data: Partial<Transaction>) => Promise<void> | void;
   onDelete?: (id: string) => void;
-  onAddRecurring?: (data: any) => Promise<void> | void;
   categories: Category[];
   onAddCategory: (category: Category) => void;
   editData?: Transaction | null;
@@ -25,7 +24,6 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
   onAdd,
   onUpdate,
   onDelete,
-  onAddRecurring,
   categories,
   onAddCategory,
   editData,
@@ -37,9 +35,6 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
   const [note, setNote] = useState('');
   const draftId = useRef('');
   const saving = useRef(false);
-  
-  const [isRecurring, setIsRecurring] = useState(false);
-  const [frequency, setFrequency] = useState<RecurringFrequency>('monthly');
   
   const [isCreatingCategory, setIsCreatingCategory] = useState(false);
   const [newCatName, setNewCatName] = useState('');
@@ -54,7 +49,6 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
       setCategoryId(editData.categoryId);
       setDate(editData.date);
       setNote(editData.note || '');
-      setIsRecurring(false);
       setShowCategoryError(false);
     } else if (isOpen) {
       setAmount('');
@@ -62,7 +56,6 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
       setDate(toLocalDateKey(new Date()));
       draftId.current = uuidv4();
       setCategoryId('');
-      setIsRecurring(false);
       setShowCategoryError(false);
     }
   }, [editData, isOpen]);
@@ -89,8 +82,6 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
     try {
       if (editData && onUpdate) {
         await onUpdate(editData.id, data);
-      } else if (isRecurring && onAddRecurring) {
-        await onAddRecurring({ amount: numAmount, type, categoryId, note, frequency, startDate: date });
       } else {
         await onAdd(data, draftId.current);
       }
@@ -292,40 +283,6 @@ const AddTransaction: React.FC<AddTransactionProps> = ({
                       />
                   </div>
                </div>
-
-               {!editData && (
-                 <div className="flex items-center justify-between bg-surface p-4 rounded-2xl border border-border">
-                     <div className="flex items-center gap-3 text-base font-medium text-primary">
-                         <Repeat className="w-5 h-5" />
-                         <span>周期重复</span>
-                     </div>
-                     <input 
-                         type="checkbox" 
-                         checked={isRecurring}
-                         onChange={(e) => setIsRecurring(e.target.checked)}
-                         className="w-6 h-6 accent-primary"
-                     />
-                 </div>
-               )}
-               
-               {isRecurring && !editData && (
-                   <div className="grid grid-cols-4 gap-3">
-                       {(['daily', 'weekly', 'monthly', 'yearly'] as RecurringFrequency[]).map(freq => (
-                           <button
-                               key={freq}
-                               type="button"
-                               onClick={() => setFrequency(freq)}
-                               className={`py-3 text-xs font-bold uppercase rounded-xl border ${
-                                   frequency === freq 
-                                   ? 'bg-primary text-white border-primary' 
-                                   : 'bg-white text-secondary border-border'
-                               }`}
-                           >
-                               {freq === 'daily' ? '每天' : freq === 'weekly' ? '每周' : freq === 'monthly' ? '每月' : '每年'}
-                           </button>
-                       ))}
-                   </div>
-               )}
             </div>
 
             <div className="space-y-3">

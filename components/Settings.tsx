@@ -34,7 +34,6 @@ import {
   WalletBackupData,
 } from '../types';
 import { buildBackupPayload, parseBackupFile } from '../services/dataBackup';
-import { isExternalBillCategory } from '../services/externalBills';
 import { DEFAULT_CAPTURE_PROMPT } from '../services/walletStore';
 import AccessibilityRecoverySetup from './AccessibilityRecoverySetup';
 import { getRetryableCaptureLogIds } from './captureLogRetry';
@@ -68,7 +67,6 @@ interface SettingsProps {
   appSettings: AppSettings;
   captureLogs: CaptureAttemptLog[];
   onImport: (data: WalletBackupData, mode: 'append' | 'overwrite') => Promise<void>;
-  onDeleteRecurring: (id: string) => void;
   onUpdateLLMConfig: (config: LLMConfig) => void;
   onUpdateAppSettings: (settings: AppSettings) => Promise<void> | void;
   onTestFundQuoteSource: (source: FundQuoteSourceOption) => Promise<FundQuoteSourceTestResult>;
@@ -92,7 +90,6 @@ const Settings: React.FC<SettingsProps> = ({
   appSettings,
   captureLogs,
   onImport,
-  onDeleteRecurring,
   onUpdateLLMConfig,
   onUpdateAppSettings,
   onTestFundQuoteSource,
@@ -129,7 +126,6 @@ const Settings: React.FC<SettingsProps> = ({
     () => new Map(transactions.map((transaction) => [transaction.id, transaction])),
     [transactions],
   );
-  const externalRecurringProfiles = recurringProfiles.filter(profile => isExternalBillCategory(profile.type, profile.categoryId));
   const retryableLogIds = useMemo(() => getRetryableCaptureLogIds(captureLogs), [captureLogs]);
 
   useLayoutEffect(() => {
@@ -749,43 +745,6 @@ const Settings: React.FC<SettingsProps> = ({
               选择 JSON 文件
             </button>
           </div>
-        </div>
-      </section>
-
-
-          </SettingsPanel>
-          <SettingsPanel id="recurring" title="周期记账" value={String(externalRecurringProfiles.length)} open={activeSection === 'recurring'} onToggle={toggleSection}>
-      <section>
-        <div className="overflow-hidden rounded-[28px] border border-border bg-white shadow-sm divide-y divide-border">
-          {externalRecurringProfiles.length === 0 ? (
-            <div className="p-6 text-center text-base text-zinc-400">暂无生效规则</div>
-          ) : (
-            externalRecurringProfiles.map((profile) => {
-              const category = categories.find((item) => item.id === profile.categoryId);
-              return (
-                <div key={profile.id} className="flex items-center justify-between px-5 py-4">
-                  <div className="flex items-center gap-4">
-                    <div className="h-2.5 w-2.5 rounded-full bg-primary"></div>
-                    <div className="flex flex-col gap-0.5">
-                      <span className="text-base font-medium text-primary">{category?.name}</span>
-                      <span className="text-xs uppercase tracking-wider text-secondary">
-                        {profile.frequency === 'daily' && '每天'}
-                        {profile.frequency === 'weekly' && '每周'}
-                        {profile.frequency === 'monthly' && '每月'}
-                        {profile.frequency === 'yearly' && '每年'}
-                      </span>
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-4">
-                    <span className="font-mono text-base text-primary">¥{profile.amount}</span>
-                    <button onClick={() => onDeleteRecurring(profile.id)} className="text-zinc-300 transition-colors hover:text-danger">
-                      <Trash2 className="w-5 h-5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })
-          )}
         </div>
       </section>
 
