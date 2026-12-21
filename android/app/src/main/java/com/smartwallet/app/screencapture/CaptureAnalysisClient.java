@@ -2,7 +2,7 @@ package com.smartwallet.app.screencapture;
 
 import android.util.Base64;
 import com.smartwallet.app.assets.AssetScreenshotAnalysisClient;
-import java.io.BufferedReader;
+import java.io.IOException;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -22,6 +22,8 @@ public class CaptureAnalysisClient {
 
     private static final int DEFAULT_REQUEST_TIMEOUT_MS = 20000;
     private static final int MAX_REQUEST_TIMEOUT_MS = 120000;
+    static final int MAX_RESPONSE_CHARS = 2 * 1024 * 1024;
+    private static final int MAX_ERROR_CHARS = 4096;
     private static final String DEFAULT_CAPTURE_PROMPT =
         "你正在分析一张付款、收款或退款结果截图。\n" +
         "今天的本地日期是 {{today_date}}。在推断 occurredAt 时优先使用这个日期；只有截图里明确出现其他日期时，才使用截图中的日期。\n" +
@@ -95,18 +97,16 @@ public class CaptureAnalysisClient {
             }
 
             int httpStatus = connection.getResponseCode();
-            String responseBody = readResponseBody(
-                httpStatus >= 200 && httpStatus < 300 ? connection.getInputStream() : connection.getErrorStream()
-            );
-
+            String responseBody = readResponseBody(connection, httpStatus);
             if (httpStatus < 200 || httpStatus >= 300) {
                 return CombinedCaptureResult.failure("http", "截图模型请求失败", httpStatus, responseBody);
             }
-
             String assistantReply = CaptureAnalysisParser.extractAssistantReply(responseBody);
             JSONObject content = parseContentJson(assistantReply);
             String kind = content == null ? "" : content.optString("kind", "").trim().toLowerCase(Locale.ROOT);
             return CombinedCaptureResult.success(kind, httpStatus, responseBody, assistantReply, content);
+        } catch (ResponseTooLargeException exception) {
+            return CombinedCaptureResult.failure("response", exception.getMessage(), exception.httpStatus, "");
         } catch (Exception exception) {
             String failureReason = exception.getMessage() == null || exception.getMessage().trim().isEmpty()
                 ? "截图分析失败"
@@ -268,14 +268,9 @@ public class CaptureAnalysisClient {
             }
 
             int httpStatus = connection.getResponseCode();
-            String responseBody = readResponseBody(
-                httpStatus >= 200 && httpStatus < 300 ? connection.getInputStream() : connection.getErrorStream()
-            );
-            String assistantReply = CaptureAnalysisParser.extractAssistantReply(responseBody);
-
             safePut(result, "httpStatus", httpStatus);
+            String responseBody = readResponseBody(connection, httpStatus);
             safePut(result, "responseBodyRaw", responseBody);
-            safePut(result, "assistantReplyRaw", assistantReply);
 
             if (httpStatus < 200 || httpStatus >= 300) {
                 safePut(result, "message", "模型接口返回 HTTP " + httpStatus);
@@ -283,6 +278,8 @@ public class CaptureAnalysisClient {
                 return result;
             }
 
+            String assistantReply = CaptureAnalysisParser.extractAssistantReply(responseBody);
+            safePut(result, "assistantReplyRaw", assistantReply);
             String trimmedAssistantReply = assistantReply == null ? "" : assistantReply.trim();
             String trimmedResponseBody = responseBody == null ? "" : responseBody.trim();
             if (!trimmedAssistantReply.isEmpty() || !trimmedResponseBody.isEmpty()) {
@@ -294,6 +291,10 @@ public class CaptureAnalysisClient {
 
             safePut(result, "message", "模型接口已返回成功状态，但响应为空");
             safePut(result, "failureStage", "empty_reply");
+            return result;
+        } catch (ResponseTooLargeException exception) {
+            safePut(result, "failureStage", "response");
+            safePut(result, "message", exception.getMessage());
             return result;
         } catch (Exception exception) {
             String failureMessage = exception.getMessage() == null || exception.getMessage().trim().isEmpty()
@@ -440,22 +441,33 @@ public class CaptureAnalysisClient {
         return formatter.format(new Date());
     }
 
-    private String readResponseBody(InputStream stream) {
-        if (stream == null) {
-            return "";
-        }
+    static final class ResponseTooLargeException extends IOException {
+        final int httpStatus;
 
-        StringBuilder responseBuilder = new StringBuilder();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(stream, StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                responseBuilder.append(line);
+        ResponseTooLargeException(int httpStatus) {
+            super("模型响应过大，超过 2 Mi 字符限制");
+            this.httpStatus = httpStatus;
+        }
+    }
+
+    static String readResponseBody(HttpURLConnection connection, int httpStatus) throws IOException {
+        boolean success = httpStatus >= 200 && httpStatus < 300;
+        InputStream stream = success ? connection.getInputStream() : connection.getErrorStream();
+        if (stream == null) return "";
+
+        StringBuilder body = new StringBuilder();
+        int total = 0;
+        try (InputStreamReader reader = new InputStreamReader(stream, StandardCharsets.UTF_8)) {
+            char[] buffer = new char[4096];
+            int count;
+            while ((count = reader.read(buffer)) != -1) {
+                total += count;
+                if (total > MAX_RESPONSE_CHARS) throw new ResponseTooLargeException(httpStatus);
+                if (success || total <= MAX_ERROR_CHARS) body.append(buffer, 0, count);
             }
-        } catch (Exception ignored) {
-            return "";
         }
-
-        return responseBuilder.toString();
+        // 错误正文只保留完整的小响应，不能把截断内容当成模型回复。
+        return !success && total > MAX_ERROR_CHARS ? "" : body.toString();
     }
 
     private void safePut(JSONObject object, String key, Object value) {

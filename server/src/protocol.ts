@@ -4,7 +4,21 @@ export const kinds = ['transactions','categories','recurringProfiles','assetHold
 export const backupKinds = kinds.slice(0, 7);
 const id = z.string().min(1).max(200);
 const text = z.string().max(100000);
-const date = z.string().regex(/^\d{4}-\d{2}-\d{2}(T.*)?$/);
+const date = z.string().refine((value) => {
+  if (typeof value !== 'string') return false;
+  const day = value.slice(0, 10);
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const parsedDay = new Date(`${day}T00:00:00.000Z`);
+  if (!Number.isFinite(parsedDay.getTime()) || parsedDay.toISOString().slice(0, 10) !== day) return false;
+  if (value.length === 10) return true;
+  const timestamp = /^(\d{4}-\d{2}-\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,3})?(Z|([+-])(\d{2}):(\d{2}))$/.exec(value);
+  if (!timestamp) return false;
+  const hour = Number(timestamp[2]), minute = Number(timestamp[3]), second = Number(timestamp[4]);
+  if (hour > 23 || minute > 59 || second > 59) return false;
+  if (timestamp[7] && (Number(timestamp[8]) > 14 || Number(timestamp[9]) > 59 ||
+    (Number(timestamp[8]) === 14 && Number(timestamp[9]) !== 0))) return false;
+  return Number.isFinite(Date.parse(value));
+}, '日期或时间戳无效');
 const positive = z.number().finite().nonnegative();
 const recordSchemas: Record<string, z.ZodType> = {
   transactions: z.object({id, amount: positive, type: z.enum(['expense','income']), categoryId: id, date, note: text}).passthrough(),

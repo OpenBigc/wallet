@@ -24,6 +24,15 @@ allprojects {
     }
 }
 
+// Cordova 测试的旧 jdk7/jdk8 依赖与 1.8+ 标准库重复；沿用 Capacitor 的 BOM。
+project(':capacitor-cordova-android-plugins') {
+    pluginManager.withPlugin('com.android.library') {
+        dependencies {
+            androidTestImplementation platform('org.jetbrains.kotlin:kotlin-bom:1.9.25')
+        }
+    }
+}
+
 task clean(type: Delete) {
     delete rootProject.buildDir
 }

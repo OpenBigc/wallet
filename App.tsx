@@ -488,20 +488,24 @@ const App: React.FC = () => {
   };
 
   const syncAssetQuotesForSnapshot = useCallback(
-    async (baseSnapshot: WalletSnapshot, force = false) => {
-      if (syncingAssetsRef.current) return;
+    async (baseSnapshot: WalletSnapshot, force = false): Promise<boolean> => {
+      // 只有当前快照的行情完整同步后，才能记为已完成。
+      if (syncingAssetsRef.current) return false;
       const revision = webAssetRevision.current;
       syncingAssetsRef.current = true;
       try {
         const recurring = await processAssetRecurringPlans(baseSnapshot);
         const result = await refreshPortfolio(recurring.snapshot,
           runningInAndroid ? syncNativeWeeklyAssetQuotes : syncWebWeeklyAssetQuotes, force);
-        if (webAssetRevision.current !== revision) return;
+        if (webAssetRevision.current !== revision) return false;
         setAssetSyncNotice(result.failed ? '行情未补齐' : '');
-        if (result.snapshot === baseSnapshot) return;
+        if (result.snapshot === baseSnapshot) return !result.failed;
         const next = normalizeSnapshot(result.snapshot);
-        if (runningInAndroid) applySnapshot(await saveNativeSnapshot(next));
-        else {
+        if (runningInAndroid) {
+          const saved = await saveNativeSnapshot(next);
+          if (webAssetRevision.current !== revision) return false;
+          applySnapshot(saved);
+        } else {
           setAssetHoldings(next.assetHoldings);
           setAssetQuoteCache(next.assetQuoteCache);
           setAssetRecurringPlans(next.assetRecurringPlans);
@@ -509,9 +513,11 @@ const App: React.FC = () => {
           setAssetTradeRecords(next.assetTradeRecords);
           setPortfolioJournal(next.portfolioJournal);
         }
+        return !result.failed;
       } catch (error) {
         console.error('Failed to sync asset quotes', error);
-        setAssetSyncNotice('行情同步失败');
+        if (webAssetRevision.current === revision) setAssetSyncNotice('行情同步失败');
+        return false;
       } finally {
         syncingAssetsRef.current = false;
       }
@@ -527,13 +533,20 @@ const App: React.FC = () => {
       const key = JSON.stringify([toLocalDateKey(new Date()), getNativeAccountId(),
         assetHoldings.map(h => [h.id, h.code, h.shares, h.costAmount]),
         assetRecurringPlans, assetTradeRecords, appSettings.fundQuoteSource, Boolean(cashBalance?.USD)]);
-      if (key === lastAssetRequest.current) return;
-      lastAssetRequest.current = key;
-      void syncAssetQuotesForSnapshot(buildCurrentSnapshot());
+      if (key === lastAssetRequest.current || syncingAssetsRef.current) return;
+      void syncAssetQuotesForSnapshot(buildCurrentSnapshot()).then(completed => {
+        if (completed) lastAssetRequest.current = key;
+      });
     };
     refresh();
+    const timer = window.setInterval(refresh, 5 * 60 * 1000);
     document.addEventListener('visibilitychange', refresh);
-    return () => document.removeEventListener('visibilitychange', refresh);
+    window.addEventListener('online', refresh);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+      window.removeEventListener('online', refresh);
+    };
   }, [buildCurrentSnapshot, isInitialized, syncAssetQuotesForSnapshot, cashBalance?.USD]);
 
   const handleFetchTradeQuote = useCallback(

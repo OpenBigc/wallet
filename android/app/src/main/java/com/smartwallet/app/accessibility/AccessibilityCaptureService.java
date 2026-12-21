@@ -256,7 +256,7 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
         }
 
         String packageValue = packageName.toString();
-        List<String> texts = collectNodeTexts(root, false);
+        List<String> texts = collectNodeTexts(root);
         String matchedBy = "";
         if (PaymentPageDetector.isPaymentSuccessPage(texts)) {
             matchedBy = "payment-page";
@@ -344,7 +344,7 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
         safePut(info, "appLabel", label);
         String structure = buildStructureFingerprint(root);
         safePut(info, "structureFingerprint", structure);
-        List<String> texts = collectNodeTexts(root, true);
+        List<String> texts = collectNodeTexts(root);
         boolean supported = PaymentPageDetector.supportsRememberedPages(pkg);
         boolean remembered = RememberedPageStore.matches(RememberedPageStore.cached(), pkg, activity, structure);
         boolean payment = PaymentPageDetector.isPaymentSuccessPage(texts);
@@ -378,7 +378,7 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
         });
     }
 
-    private List<String> collectNodeTexts(AccessibilityNodeInfo root, boolean forDiagnostics) {
+    private List<String> collectNodeTexts(AccessibilityNodeInfo root) {
         List<String> texts = new ArrayList<>();
         ArrayDeque<AccessibilityNodeInfo> nodes = new ArrayDeque<>();
         ArrayDeque<Integer> depths = new ArrayDeque<>();
@@ -389,7 +389,7 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
             AccessibilityNodeInfo node = nodes.pop();
             int depth = depths.pop();
             visited++;
-            if (node.isVisibleToUser() && (!forDiagnostics || (!node.isPassword() && !node.isEditable()))) {
+            if (node.isVisibleToUser() && !node.isPassword() && !node.isEditable()) {
                 addText(texts, node.getText());
                 addText(texts, node.getContentDescription());
             }

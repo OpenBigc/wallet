@@ -5,13 +5,17 @@ import { createPool,migration,transaction } from '../src/db.js';
 import { buildApp } from '../src/app.js';
 
 const url=process.env.DATABASE_URL!;
-if(!url?.includes('/wallet_test')) throw new Error('测试只能使用 wallet_test 数据库');
+if (!url || new URL(url).pathname !== '/wallet_test' || new URL(url).searchParams.has('database')) {
+  throw new Error('测试只能使用 wallet_test 数据库');
+}
 const pool=createPool(url),master=process.env.WALLET_MASTER_KEY??randomBytes(32).toString('base64');
 const app=buildApp(pool,master),users:string[]=[];
 before(async()=>{await pool.query(migration);});
 after(async()=>{for(const id of users)await pool.query('DELETE FROM users WHERE id=$1',[id]);await app.close();await pool.end();});
+let accountNumber = 0;
 async function account() {
-  const response=await app.inject({method:'POST',url:'/api/v1/auth/register',payload:{username:'test_'+randomUUID().slice(0,12),password:'test-password-1234'}});
+  const remoteAddress = `192.0.2.${++accountNumber}`;
+  const response=await app.inject({method:'POST',url:'/api/v1/auth/register',remoteAddress,payload:{username:'test_'+randomUUID().slice(0,12),password:'test-password-1234'}});
   assert.equal(response.statusCode,201,response.body);
   const body=response.json();users.push(body.user.id);return body;
 }
@@ -21,6 +25,18 @@ async function call(user:any,method:any,path:string,payload?:any) {
 const tx=(id:string,amount=10)=>({kind:'transactions',id,value:{id,amount,type:'expense',categoryId:'food',date:'2026-09-04',note:''}});
 const op=(changes:any[],mode='mutate',id=randomUUID())=>({id,mode,changes});
 const push=(u:any,operations:any[],epoch=1)=>call(u,'POST','/sync/push',{deviceId:'test-device',epoch,operations});
+
+test('同步拒绝不存在的日期和非法时间戳', async () => {
+  const user = await account();
+  for (const date of ['2026-02-31', '2026-01-01Tgarbage', '2026-01-01T25:00:00Z']) {
+    const change = tx(`bad-${date}`);
+    change.value.date = date;
+    assert.equal((await push(user, [op([change])])).statusCode, 400);
+  }
+  const good = tx('valid-date');
+  good.value.date = '2026-01-01T23:50:00+08:00';
+  assert.equal((await push(user, [op([good])])).statusCode, 200);
+});
 
 test('账单密钥只读取所属账户的有效账单，支持筛选、分页、更换和撤销',async()=>{
   const a=await account(),b=await account();

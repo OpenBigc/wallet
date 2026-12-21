@@ -1,4 +1,4 @@
-import Fastify from 'fastify';
+import Fastify, { type FastifyReply, type FastifyRequest } from 'fastify';
 import type pg from 'pg';
 import { randomUUID } from 'node:crypto';
 import argon2 from 'argon2';
@@ -13,11 +13,34 @@ import { registerBills } from './bills.js';
 
 const credentials=z.object({username:z.string().trim().min(3).max(40).regex(/^[a-zA-Z0-9_\-\u4e00-\u9fff]+$/).transform(v=>v.toLowerCase()),
   password:z.string().min(8).max(128)}).strict();
-export function buildApp(pool:pg.Pool,masterKey:string) {
-  const app=Fastify({bodyLimit:20*1024*1024,logger:false});
+export function buildApp(pool:pg.Pool,masterKey:string, nowMs: () => number = Date.now) {
+  // Nginx 在本机覆盖 X-Forwarded-For，只信任直接相连的一层回环代理。
+  const app=Fastify({bodyLimit:20*1024*1024,logger:false,
+    trustProxy: (address, hop) => hop === 0 && address === '127.0.0.1'});
   registerAppUpdates(app);
   const secrets=vault(masterKey);
   const getUsdCnyRate=createUsdCnyRateProvider();
+  const authAttempts = new Map<string, { count: number; resetAt: number }>();
+  const consumeAuthAttempt = (req: FastifyRequest, reply: FastifyReply) => {
+    const now = nowMs();
+    const windowMs = 60_000;
+    const limit = 10;
+    const entry = authAttempts.get(req.ip);
+    if (!entry && authAttempts.size >= 4096) {
+      for (const [ip, attempt] of authAttempts) if (attempt.resetAt <= now) authAttempts.delete(ip);
+      if (authAttempts.size >= 4096) {
+        reply.header('Retry-After', '60');
+        throw new HttpError(429, '请求过于频繁，请稍后重试');
+      }
+    }
+    const current = !entry || entry.resetAt <= now ? { count: 0, resetAt: now + windowMs } : entry;
+    current.count++;
+    authAttempts.set(req.ip, current);
+    if (current.count > limit) {
+      reply.header('Retry-After', String(Math.max(1, Math.ceil((current.resetAt - now) / 1000))));
+      throw new HttpError(429, '请求过于频繁，请稍后重试');
+    }
+  };
   async function authenticate(header:string|undefined) {
     if(!header?.startsWith('Bearer ')) throw new HttpError(401,'请重新登录');
     const row=(await pool.query('SELECT s.id,s.user_id,u.username FROM sessions s JOIN users u ON u.id=s.user_id WHERE access_hash=$1 AND access_expires>now() AND refresh_expires>now()',
@@ -50,6 +73,7 @@ export function buildApp(pool:pg.Pool,masterKey:string) {
     return getUsdCnyRate();
   });
   app.post('/api/v1/auth/register',async(req,reply)=>{
+    consumeAuthAttempt(req, reply);
     const data=credentials.parse(req.body);
     const id=randomUUID(),passwordHash=await argon2.hash(data.password,{type:argon2.argon2id});
     await transaction(pool,id,async db=>{
@@ -59,7 +83,8 @@ export function buildApp(pool:pg.Pool,masterKey:string) {
     reply.code(201);
     return newSession(id,data.username);
   });
-  app.post('/api/v1/auth/login',async req=>{
+  app.post('/api/v1/auth/login',async (req, reply)=>{
+    consumeAuthAttempt(req, reply);
     const data=credentials.parse(req.body);
     const user=(await pool.query('SELECT id,username,password_hash FROM users WHERE username=$1',[data.username])).rows[0];
     if(!user || !await argon2.verify(user.password_hash,data.password)) throw new HttpError(401,'用户名或密码错误');
