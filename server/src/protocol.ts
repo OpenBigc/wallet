@@ -23,7 +23,7 @@ const recordSchemas: Record<string, z.ZodType> = {
     status:z.enum(['pending','completed']).optional(),shares:positive,amount:positive,price:positive,occurredAt:date,createdAt:date}).passthrough(),
   captureLogs: z.object({id, capturedAt: date, triggerType: z.enum(['manual','automatic']).optional(),
     triggerRule: z.enum(['payment-page','remembered-page']).optional(), status: z.enum(['processing','success','failed']),
-    failureStage: text.optional(), summary: text.optional(), amount: positive.optional(), transactionId: text.optional(),
+    failureStage: text.optional(), amount: positive.optional(), transactionId: text.optional(),
   }).strict().refine(log => !log.triggerRule || log.triggerType === 'automatic'),
   appSettings: z.object({expenseAverageMonths:z.number().int().min(1).max(120),fundQuoteSource:z.enum(['eastmoney','sina','tencent','legacy'])}).passthrough(),
   llmConfig: z.object({apiKey:text,baseUrl:text,modelName:text,timeoutMs:z.number().int().min(1).max(600000),capturePrompt:text}).passthrough(),

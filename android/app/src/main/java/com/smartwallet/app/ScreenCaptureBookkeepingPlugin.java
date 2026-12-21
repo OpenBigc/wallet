@@ -173,22 +173,22 @@ public class ScreenCaptureBookkeepingPlugin extends Plugin {
 
         String imagePath = captureLog.optString("imagePath", "");
         if (!"failed".equals(captureLog.optString("status", ""))) {
-            processingEngine.recordFailure("retry_prepare", "当前条目无法重试", imagePath,
-                captureLog.optString("triggerRule", ""), captureLog.optJSONObject("pageInfo"));
+            processingEngine.recordFailure(owner, "retry_prepare", "当前条目无法重试", imagePath,
+                captureLog.optString("triggerRule", ""), captureLog.optJSONObject("pageInfo"), captureLog);
             call.resolve(buildStatus());
             return;
         }
         if (imagePath.trim().isEmpty()) {
-            processingEngine.recordFailure("retry_prepare", "原图不可用", "",
-                captureLog.optString("triggerRule", ""), captureLog.optJSONObject("pageInfo"));
+            processingEngine.recordFailure(owner, "retry_prepare", "原图不可用", "",
+                captureLog.optString("triggerRule", ""), captureLog.optJSONObject("pageInfo"), captureLog);
             call.resolve(buildStatus());
             return;
         }
 
         File imageFile = processingEngine.resolveCaptureImageFile(imagePath);
         if (imageFile == null || !imageFile.exists() || !imageFile.isFile()) {
-            processingEngine.recordFailure("retry_prepare", "原图不可用", imagePath,
-                captureLog.optString("triggerRule", ""), captureLog.optJSONObject("pageInfo"));
+            processingEngine.recordFailure(owner, "retry_prepare", "原图不可用", imagePath,
+                captureLog.optString("triggerRule", ""), captureLog.optJSONObject("pageInfo"), captureLog);
             call.resolve(buildStatus());
             return;
         }

@@ -19,11 +19,10 @@ public final class SyncDocument {
     }
     public static boolean singleton(String kind) { return kind.equals("appSettings") || kind.equals("llmConfig"); }
     private static final List<String> CAPTURE_CLOUD_FIELDS = Arrays.asList(
-        "id", "capturedAt", "triggerType", "triggerRule", "status", "failureStage", "summary", "amount", "transactionId");
+        "id", "capturedAt", "triggerType", "triggerRule", "status", "failureStage", "amount", "transactionId");
     private static JSONObject captureCloudValue(JSONObject value) {
         JSONObject safe = new JSONObject();
         for (String field : CAPTURE_CLOUD_FIELDS) if (!value.isNull(field)) put(safe, field, value.opt(field));
-        if (!"success".equals(safe.optString("status"))) safe.remove("summary");
         String rule = safe.optString("triggerRule");
         if ("payment-page".equals(rule) || "remembered-page".equals(rule)) put(safe, "triggerType", "automatic");
         else safe.remove("triggerRule");
@@ -43,12 +42,12 @@ public final class SyncDocument {
             JSONObject safe = captureCloudValue(remote);
             for (String field : CAPTURE_CLOUD_FIELDS) {
                 if (safe.has(field)) put(log, field, safe.opt(field));
-                else if (!field.equals("summary") || !log.optString("status").equals("failed")) log.remove(field);
+                else log.remove(field);
             }
             logs.add(log);
         }
-        // 无法投影的历史记录只留本机，不能因一次拉取而丢失。
-        for (JSONObject old : previous.values()) if (!canSyncLog(old)) logs.add(copy(old));
+        // 云端当前无此记录时保留本机副本，避免首次关联、远端剪枝或格式升级造成丢失。
+        logs.addAll(previous.values());
         storeRecentLogs(merged, logs);
     }
     public static Map<String,JSONObject> records(JSONObject snapshot,String kind) {
@@ -160,9 +159,11 @@ public final class SyncDocument {
         return result;
     }
     private static boolean canSyncLog(JSONObject log) {
+        String rule=log.optString("triggerRule"), type=log.optString("triggerType");
         return log.optString("id").length() <= 200 && log.optString("capturedAt").matches("\\d{4}-\\d{2}-\\d{2}(T.*)?")
             && log.optString("status").matches("processing|success|failed")
-            && log.optString("triggerType").matches("manual|automatic|");
+            && type.matches("manual|automatic|")
+            && (rule.isEmpty() || ((rule.equals("payment-page") || rule.equals("remembered-page")) && type.equals("automatic")));
     }
     public static JSONObject cloudOnly(JSONObject snapshot) {
         JSONObject out=new JSONObject();

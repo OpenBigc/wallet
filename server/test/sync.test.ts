@@ -119,7 +119,8 @@ test('识别记录仅同步白名单字段并按字段合并',async()=>{
   const log={id:'capture-1',capturedAt:'2026-12-20T14:00:00Z',triggerType:'automatic',triggerRule:'payment-page',status:'processing',imagePath:'/private/device/capture.jpg',pageInfo:{visibleText:'secret'},responseBodyRaw:'secret'};
   const first=await push(u,[op([{kind:'captureLogs',id:log.id,value:log}])]);
   assert.equal(first.statusCode,400);
-  const safe={id:log.id,capturedAt:log.capturedAt,triggerType:log.triggerType,triggerRule:log.triggerRule,status:log.status,summary:'识别中'};
+  const safe={id:log.id,capturedAt:log.capturedAt,triggerType:log.triggerType,triggerRule:log.triggerRule,status:log.status};
+  assert.equal((await push(u,[op([{kind:'captureLogs',id:log.id,value:{...safe,summary:'识别中'}}])])).statusCode,400);
   assert.equal((await push(u,[op([{kind:'captureLogs',id:log.id,value:safe}])])).statusCode,200);
   const updated={...safe,status:'success',amount:28,triggerRule:'remembered-page'};
   const response=await push(u,[op([{kind:'captureLogs',id:log.id,value:updated,fields:['status','amount']}])]);

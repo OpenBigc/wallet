@@ -20,7 +20,10 @@ public final class WalletDatabase extends SQLiteOpenHelper {
         return instance;
     }
     private WalletDatabase(Context context) {
-        super(context,"wallet-v2.db",null,1,db -> {
+        this(context,"wallet-v2.db");
+    }
+    WalletDatabase(Context context, String databaseName) {
+        super(context,databaseName,null,1,db -> {
             throw new SQLiteException("本机数据库损坏，原文件已保留");
         });
         this.context=context;this.secure=new SecureStore(context);
@@ -135,7 +138,8 @@ public final class WalletDatabase extends SQLiteOpenHelper {
             for(String key:LOCAL)if(candidate.has(key)&&!equal(base.opt(key),candidate.opt(key)))put(merged,key,candidate.opt(key));
             if(!account.equals(LOCAL_ACCOUNT)) {
                 boolean logsChanged=!equal(current.opt("captureLogs"),merged.opt("captureLogs"));
-                enqueue(db,account,cloudDiff(current,merged,logsChanged&&cloudBase(account).optBoolean("supportsCaptureLogs")),mode);
+                JSONObject capability=cloudBase(account);
+                enqueue(db,account,cloudDiff(current,merged,logsChanged&&capability.optBoolean("supportsCaptureLogs")),mode);
             }
             write(db,account,merged);db.setTransactionSuccessful();
         }finally{db.endTransaction();}
@@ -181,7 +185,9 @@ public final class WalletDatabase extends SQLiteOpenHelper {
         try {
             JSONObject local=readDocument(db,account),view=copy(cloud);
             boolean supportsLogs=cloud.optBoolean("supportsCaptureLogs");
-            if(supportsLogs&&!cloudBase(account).optBoolean("supportsCaptureLogs")) {
+            JSONObject previousBase=cloudBase(account);
+            boolean firstSupport=supportsLogs&&!previousBase.optBoolean("supportsCaptureLogs");
+            if(firstSupport) {
                 // 首次协商成功才补传旧日志，已有云端数据优先。
                 JSONObject history=new JSONObject();put(history,"captureLogs",local.optJSONArray("captureLogs"));
                 JSONArray missing=new JSONArray();
@@ -200,6 +206,7 @@ public final class WalletDatabase extends SQLiteOpenHelper {
             for(String key:LOCAL)if(local.has(key))put(view,key,local.opt(key));
             if(supportsLogs) mergeCaptureLogs(view,local);
             else put(view,"captureLogs",local.optJSONArray("captureLogs"));
+            if(supportsLogs)put(cloud,"supportsCaptureLogs",true);
             ContentValues v=new ContentValues();v.put("cloud_base",secure.encode(cloud));v.put("epoch",epoch);v.put("cursor",cursor);
             v.put("last_sync",System.currentTimeMillis());v.put("error","");
             db.update("accounts",v,"account=?",new String[]{account});
@@ -265,7 +272,7 @@ public final class WalletDatabase extends SQLiteOpenHelper {
         for(String kind:new String[]{"transactions","assetHoldings","recurringProfiles","assetTradeRecords"})
             if(local.optJSONArray(kind)!=null&&local.optJSONArray(kind).length()>0)return true;
         return !preferences().getBoolean("localClaimed",false) &&
-            (!equal(local.optJSONArray("categories"),WalletDefaults.defaultStore().optJSONArray("categories")) ||
+            (records(local,"captureLogs").size()>0 || !equal(local.optJSONArray("categories"),WalletDefaults.defaultStore().optJSONArray("categories")) ||
              (local.optJSONObject("llmConfig")!=null&&!local.optJSONObject("llmConfig").optString("apiKey").isEmpty()));
     }
     public synchronized void bind(JSONObject session,JSONObject cloud,long epoch,long cursor,boolean migrateLocal) {

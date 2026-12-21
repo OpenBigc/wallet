@@ -94,6 +94,72 @@ public class WalletDatabaseInstrumentedTest {
         assertTrue(records(created, "transactions").get("new").has("createdAt"));
     }
 
+    @Test public void bindMigratesOnlyMissingLogsOnce() throws Exception {
+        Context app=ApplicationProvider.getApplicationContext();
+        String name=account+".db";
+        Context isolated=new android.content.ContextWrapper(app) {
+            @Override public Context getApplicationContext() { return this; }
+            @Override public android.content.SharedPreferences getSharedPreferences(String key,int mode) {
+                return app.getSharedPreferences(account+key,mode);
+            }
+        };
+        isolated.getSharedPreferences("cloud-state",0).edit().putBoolean("legacyMigrated",true).commit();
+        try(WalletDatabase db=new WalletDatabase(isolated,name)) {
+            db.ensure(WalletDatabase.LOCAL_ACCOUNT);
+            JSONObject local=db.load(WalletDatabase.LOCAL_ACCOUNT);
+            JSONObject log=new JSONObject().put("id","only-local").put("capturedAt","2026-12-20T10:00:00Z")
+                .put("triggerType","automatic").put("triggerRule","remembered-page").put("status","failed")
+                .put("imagePath","/private/device.jpg");
+            local.getJSONArray("captureLogs").put(log).put(copy(log).put("id","shared"));
+            db.save(WalletDatabase.LOCAL_ACCOUNT,local,"mutate");
+            assertTrue(db.hasLocalData());
+            JSONObject cloud=cloudOnly(WalletDefaults.defaultStore()).put("supportsCaptureLogs",true);
+            cloud.getJSONArray("captureLogs").put(copy(log).put("id","shared").put("status","success").put("imagePath",(Object)null));
+            JSONObject session=new JSONObject().put("user",new JSONObject().put("id",account).put("username","test"));
+            db.bind(session,cloud,1,1,true);
+            db.receive(account,cloud,1,2);
+            JSONObject shared=records(db.load(account),"captureLogs").get("shared");
+            assertEquals("success",shared.getString("status"));
+            assertEquals("/private/device.jpg",shared.getString("imagePath"));
+            assertTrue(records(db.load(account),"captureLogs").containsKey("only-local"));
+            JSONArray pending=db.pending(account);
+            assertFalse(pending.toString().contains("imagePath"));
+            int uploads=0;
+            for(int i=0;i<pending.length();i++) {
+                JSONArray changes=pending.getJSONObject(i).getJSONArray("changes");
+                for(int j=0;j<changes.length();j++) {
+                    JSONObject change=changes.getJSONObject(j);
+                    if(!"captureLogs".equals(change.getString("kind"))) continue;
+                    assertEquals("only-local",change.getString("id"));
+                    uploads++;
+                }
+            }
+            assertEquals(1,uploads);
+        } finally {
+            app.deleteDatabase(name);
+            app.deleteSharedPreferences(account+"cloud-state");
+            app.deleteSharedPreferences(account+"cloud-secrets");
+        }
+    }
+
+    @Test public void firstCloudSupportMigratesCaptureLogsWithoutDevicePaths() throws Exception {
+        JSONObject local=data.load(account);
+        JSONObject log=new JSONObject().put("id","legacy-capture").put("capturedAt","2026-12-20T10:00:00Z")
+            .put("status","success").put("triggerType","automatic").put("triggerRule","payment-page")
+            .put("imagePath","/private/device/image.jpg");
+        local.getJSONArray("captureLogs").put(log);
+        data.save(account,local,"mutate");
+        JSONObject cloud=cloudOnly(WalletDefaults.defaultStore());cloud.put("supportsCaptureLogs",true);
+        data.receive(account,cloud,1,1);
+        assertTrue(records(data.load(account),"captureLogs").containsKey("legacy-capture"));
+        boolean found=false;
+        for(int i=0;i<data.pending(account).length();i++) {
+            String serialized=data.pending(account).getJSONObject(i).toString();
+            if(serialized.contains("legacy-capture")) { found=true; assertFalse(serialized.contains("private/device/image.jpg")); }
+        }
+        assertTrue("首次云端能力协商应排队补传识别记录",found);
+    }
+
     @Test public void capturedRepositoryRemainsBoundAcrossAccountSwitch() throws Exception{
         Context context=ApplicationProvider.getApplicationContext();
         data.activate(account);WalletRepository captured=WalletRepository.getInstance(context);

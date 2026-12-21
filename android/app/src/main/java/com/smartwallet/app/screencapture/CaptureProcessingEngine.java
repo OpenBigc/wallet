@@ -40,7 +40,7 @@ public final class CaptureProcessingEngine {
 
     /** @return 入账的交易，识别失败返回 null */
     public JSONObject processCapture(byte[] pngBytes, String triggerRule, JSONObject pageInfo) {
-        return processCaptureBytes(pngBytes, saveCaptureImage(pngBytes), triggerRule, pageInfo, repository());
+        return processCaptureBytes(pngBytes, saveCaptureImage(pngBytes), triggerRule, pageInfo, repository(), null);
     }
 
     public void retrySavedCapture(String imagePath, File imageFile, JSONObject originalLog, WalletRepository owner) {
@@ -48,10 +48,12 @@ public final class CaptureProcessingEngine {
         String triggerRule = originalLog == null ? "" : originalLog.optString("triggerRule", "");
         JSONObject pageInfo = originalLog == null ? null : originalLog.optJSONObject("pageInfo");
         try {
-            processCaptureBytes(readImageBytes(imageFile), imagePath, triggerRule, pageInfo, owner);
+            processCaptureBytes(readImageBytes(imageFile), imagePath, triggerRule, pageInfo, owner, originalLog);
         } catch (Exception exception) {
             Log.e(TAG, "Retry capture analysis failed before request", exception);
-            owner.upsertCaptureLog(captureLogFactory.createFailureLog("retry_prepare", "原图不可用", imagePath, triggerRule, pageInfo));
+            JSONObject failure = captureLogFactory.createFailureLog("retry_prepare", "原图不可用", imagePath, triggerRule, pageInfo);
+            if (originalLog != null) { safePut(failure, "id", originalLog.optString("id")); safePut(failure, "capturedAt", originalLog.optString("capturedAt")); }
+            owner.upsertCaptureLog(failure);
         }
     }
 
@@ -68,15 +70,28 @@ public final class CaptureProcessingEngine {
     }
 
     public void recordFailure(String failureStage, String failureReason, String imagePath, String triggerRule, JSONObject pageInfo) {
-        repository().upsertCaptureLog(captureLogFactory.createFailureLog(failureStage, failureReason, imagePath, triggerRule, pageInfo));
-        updateError(failureReason == null || failureReason.isEmpty() ? "截图失败" : failureReason);
+        recordFailure(repository(), failureStage, failureReason, imagePath, triggerRule, pageInfo, null);
     }
 
-    private JSONObject processCaptureBytes(byte[] pngBytes, String imagePath, String triggerRule, JSONObject pageInfo, WalletRepository owner) {
+    public void recordFailure(WalletRepository owner, String failureStage, String failureReason, String imagePath, String triggerRule, JSONObject pageInfo, JSONObject originalLog) {
+        JSONObject failure = captureLogFactory.createFailureLog(failureStage, failureReason, imagePath, triggerRule, pageInfo);
+        if (originalLog != null && !originalLog.optString("id").isEmpty()) {
+            safePut(failure, "id", originalLog.optString("id"));
+            safePut(failure, "capturedAt", originalLog.optString("capturedAt"));
+        }
+        owner.upsertCaptureLog(failure);
+        if (owner.isActive()) updateError(failureReason == null || failureReason.isEmpty() ? "截图失败" : failureReason);
+    }
+
+    private JSONObject processCaptureBytes(byte[] pngBytes, String imagePath, String triggerRule, JSONObject pageInfo, WalletRepository owner, JSONObject originalLog) {
         captureAccount.set(owner);
         JSONObject captureLog = null;
         try {
             captureLog = captureLogFactory.createPendingLog(imagePath, triggerRule, pageInfo);
+            if (originalLog != null && !originalLog.optString("id").isEmpty()) {
+                safePut(captureLog, "id", originalLog.optString("id"));
+                safePut(captureLog, "capturedAt", originalLog.optString("capturedAt"));
+            }
             repository().upsertCaptureLog(captureLog);
             emitStatus();
             NotificationHelper.showCaptureProcessing(appContext);

@@ -17,6 +17,8 @@ public class SyncDocumentTest {
         assertTrue(serialized.contains("triggerRule"));
         assertFalse(serialized.contains("imagePath"));
         assertFalse(serialized.contains("responseBodyRaw"));
+        assertFalse(serialized.contains("summary"));
+        assertFalse(serialized.contains("merchantName"));
         JSONObject remote = new JSONObject().put("captureLogs",new JSONArray()
             .put(new JSONObject().put("id","same").put("capturedAt","2026-12-20T10:00:00Z").put("triggerType","automatic").put("triggerRule","payment-page").put("status","success"))
             .put(new JSONObject().put("id","other").put("capturedAt","2026-12-20T11:00:00Z").put("triggerType","manual").put("status","failed")));
@@ -37,6 +39,15 @@ public class SyncDocumentTest {
         JSONObject ledger = new JSONObject().put("transactions",new JSONArray().put(tx("delete",1)));
         assertEquals(1,cloudDiff(ledger,apply(ledger,localEdits(diff(ledger,next),true),true),false).length());
         assertEquals(0,localEdits(diff(ledger,next),false).length());
+    }
+    @Test public void missingCloudLogsStayOnDeviceDuringPull() throws Exception {
+        JSONObject local=new JSONObject().put("captureLogs",new JSONArray()
+            .put(new JSONObject().put("id","local-success").put("capturedAt","2026-12-20T10:00:00Z").put("status","success").put("triggerType","manual").put("imagePath","/device/private.jpg")));
+        JSONObject cloud=new JSONObject().put("captureLogs",new JSONArray());
+        mergeCaptureLogs(cloud,local);
+        JSONObject restored=records(cloud,"captureLogs").get("local-success");
+        assertNotNull(restored);
+        assertEquals("/device/private.jpg",restored.getString("imagePath"));
     }
     @Test public void newestFiftySurvivePullAndLocalSave() throws Exception {
         JSONObject cloud=new JSONObject();JSONArray logs=new JSONArray();
