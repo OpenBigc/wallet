@@ -150,6 +150,21 @@ test('独立账户、RLS、非法用户参数与密钥加密',async()=>{
     assert.ok(stored.encrypted);assert.ok(!JSON.stringify(stored).includes('sensitive-key'));
   });
 });
+test('事务遇到死锁后有限重试并重新执行完整事务',async()=>{
+  let attempts=0,rollbacks=0,releases=0;
+  const fakePool={connect:async()=>({
+    query:async(sql:string)=>{if(sql==='ROLLBACK')rollbacks++;return {rows:[]};},
+    release:()=>{releases++;},
+  })} as any;
+  const result=await transaction(fakePool,'test-user',async()=>{
+    attempts++;
+    if(attempts===1) throw Object.assign(new Error('deadlock'),{code:'40P01'});
+    return 'committed';
+  });
+  assert.equal(result,'committed');assert.equal(attempts,2);
+  assert.equal(rollbacks,1);assert.equal(releases,2);
+});
+
 test('重试幂等、不同记录合并、最后提交覆盖、删除标记',async()=>{
   const u=await account(),operation=op([tx('one',10)]);
   const first=await push(u,[operation]);assert.equal(first.statusCode,200);
@@ -160,6 +175,49 @@ test('重试幂等、不同记录合并、最后提交覆盖、删除标记',asy
   await push(u,[op([{kind:'transactions',id:'one',value:null}])]);
   assert.equal((await call(u,'GET','/sync/pull?cursor=0')).json().changes.find((c:any)=>c.id==='one').value,null);
   assert.equal((await push(u,[{...operation,changes:[tx('one',99)]}])).statusCode,409);
+});
+
+test('并发重放同一操作只写入一次并返回相同 revision',async()=>{
+  const u=await account(),operation=op([tx('concurrent-retry')]);
+  const [first,retry]=await Promise.all([push(u,[operation]),push(u,[operation])]);
+  assert.equal(first.statusCode,200,first.body);assert.equal(retry.statusCode,200,retry.body);
+  assert.equal(first.json().revision,retry.json().revision);
+  const changes=(await call(u,'GET','/sync/pull?cursor=0')).json().changes;
+  assert.equal(changes.filter((row:any)=>row.id==='concurrent-retry').length,1);
+});
+
+test('大账本按数据库游标分页，并测量首屏和小批次同步耗时',async()=>{
+  const u=await account();
+  await transaction(pool,u.user.id,async db=>{
+    await db.query(`INSERT INTO records(user_id,kind,id,value,revision)
+      SELECT $1,'transactions','large-'||lpad(n::text,5,'0'),jsonb_build_object('id','large-'||n),n
+      FROM generate_series(1,12000) AS n`,[u.user.id]);
+    await db.query('UPDATE wallets SET revision=12000 WHERE user_id=$1',[u.user.id]);
+  });
+  const pushStarted=performance.now();
+  const response=await push(u,[op([tx('after-large-ledger')])],1);
+  const pushDuration=performance.now()-pushStarted;
+  assert.equal(response.statusCode,200,response.body);
+  assert.ok(Number.isFinite(pushDuration));
+  const pullStarted=performance.now();
+  const initial=await call(u,'GET','/sync/pull?cursor=0&epoch=1');
+  const pullDuration=performance.now()-pullStarted;
+  assert.equal(initial.statusCode,200,initial.body);
+  assert.equal(initial.json().changes.length,500);
+  console.info(`大账本同步耗时：push=${pushDuration.toFixed(1)}ms，pull=${pullDuration.toFixed(1)}ms，records=12000`);
+  let cursor=0,count=0,pages=0;
+  do {
+    const page=await call(u,'GET','/sync/pull?cursor='+cursor+'&epoch=1');
+    assert.equal(page.statusCode,200,page.body);
+    const body=page.json();
+    assert.equal(body.changes.length,Math.min(500,12001-count));
+    assert.ok(body.changes.every((row:any,index:number)=>index===0||row.revision>body.changes[index-1].revision));
+    count+=body.changes.length;pages++;
+    if(body.hasMore) assert.ok(body.nextCursor>cursor);
+    cursor=body.nextCursor;
+    if(!body.hasMore) break;
+  } while(pages<30);
+  assert.equal(count,12001);assert.equal(pages,25);
 });
 test('美股持仓和美元交易通过协议校验',async()=>{
   const u=await account();

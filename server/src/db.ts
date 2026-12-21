@@ -56,15 +56,22 @@ BEGIN
 END $$;
 `;
 export async function transaction<T>(pool: pg.Pool, userId: string, fn: (db: DB) => Promise<T>): Promise<T> {
-  const db = await pool.connect();
-  try {
-    await db.query('BEGIN');
-    await db.query("SELECT set_config('wallet.user_id',$1,true)", [userId]);
-    const result = await fn(db);
-    await db.query('COMMIT');
-    return result;
-  } catch (error) {
-    await db.query('ROLLBACK');
-    throw error;
-  } finally { db.release(); }
+  const retryableCodes = new Set(['40001', '40P01']);
+  for (let attempt = 0; ; attempt++) {
+    const db = await pool.connect();
+    let retry = false;
+    try {
+      await db.query('BEGIN');
+      await db.query("SELECT set_config('wallet.user_id',$1,true)", [userId]);
+      const result = await fn(db);
+      await db.query('COMMIT');
+      return result;
+    } catch (error) {
+      try { await db.query('ROLLBACK'); } catch { /* Preserve the original transaction error. */ }
+      const code = (error as {code?: string}).code;
+      retry = attempt < 2 && code !== undefined && retryableCodes.has(code);
+      if (!retry) throw error;
+    } finally { db.release(); }
+    if (retry) await new Promise(resolve => setTimeout(resolve, 10 * (attempt + 1)));
+  }
 }

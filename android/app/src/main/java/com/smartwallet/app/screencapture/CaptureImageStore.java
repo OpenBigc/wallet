@@ -67,6 +67,11 @@ public class CaptureImageStore {
         }
     }
 
+    public boolean deleteOwnedImage(String imagePath) {
+        File imageFile = resolveOwnedImageFile(imagePath);
+        return imageFile != null && imageFile.delete();
+    }
+
     private File getCaptureLogDir() {
         return new File(appFilesDir, CAPTURE_LOG_DIR_NAME);
     }

@@ -96,17 +96,22 @@ public final class WalletDatabase extends SQLiteOpenHelper {
             if(!c.moveToFirst())return 0;return c.getLong(0);
         }
     }
-    private void snapshotRecord(SQLiteDatabase db,String account,long revision,JSONObject document) {
-        ContentValues v=new ContentValues();v.put("account",account);v.put("revision",revision);v.put("document",secure.encode(document));
+    private void snapshotRecord(SQLiteDatabase db,String account,long revision,String encodedDocument) {
+        ContentValues v=new ContentValues();v.put("account",account);v.put("revision",revision);v.put("document",encodedDocument);
         db.insertOrThrow("snapshots",null,v);
         db.delete("snapshots","account=? AND revision<?",new String[]{account,String.valueOf(revision-100)});
+    }
+    private void snapshotRecord(SQLiteDatabase db,String account,long revision,JSONObject document) {
+        snapshotRecord(db,account,revision,secure.encode(document));
     }
     private void write(SQLiteDatabase db,String account,JSONObject document) {
         JSONObject clean=copy(document);clean.remove("localRevision");clean.remove("cloudAccountId");
         put(clean,"storeVersion",2);put(clean,"migratedFromWebStorage",true);
+        PortfolioJournal.record(clean,new java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.ROOT).format(new java.util.Date()));
         long revision=number(account,"local_revision")+1;
-        ContentValues v=new ContentValues();v.put("document",secure.encode(clean));v.put("local_revision",revision);
-        db.update("accounts",v,"account=?",new String[]{account});snapshotRecord(db,account,revision,clean);
+        String encoded=secure.encode(clean);
+        ContentValues v=new ContentValues();v.put("document",encoded);v.put("local_revision",revision);
+        db.update("accounts",v,"account=?",new String[]{account});snapshotRecord(db,account,revision,encoded);
     }
     private JSONObject revisionDocument(String account,long revision) {
         try(Cursor c=getReadableDatabase().rawQuery("SELECT document FROM snapshots WHERE account=? AND revision=?",new String[]{account,String.valueOf(revision)})) {
@@ -130,16 +135,23 @@ public final class WalletDatabase extends SQLiteOpenHelper {
         SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
         try {
             JSONObject current=readDocument(db,account);
-            JSONObject base=candidate.has("localRevision")?revisionDocument(account,candidate.optLong("localRevision")):current;
+            long revision=number(account,"local_revision");
+            long requested=candidate.optLong("localRevision",revision);
+            JSONObject base=requested==revision?current:revisionDocument(account,requested);
             JSONArray changed=diff(base,candidate);
             rejectDeletedTradeSettlement(current, changed);
             // 页面级快照可能在账户切换或异步行情返回时过期。云端删除只能走明确的记录删除入口。
             JSONObject merged=applyLocalEdits(current,changed,allowDeletes||account.equals(LOCAL_ACCOUNT));
-            for(String key:LOCAL)if(candidate.has(key)&&!equal(base.opt(key),candidate.opt(key)))put(merged,key,candidate.opt(key));
+            for(String key:LOCAL)if(!key.equals("portfolioJournal")&&candidate.has(key)&&!equal(base.opt(key),candidate.opt(key)))put(merged,key,candidate.opt(key));
             if(!account.equals(LOCAL_ACCOUNT)) {
                 boolean logsChanged=!equal(current.opt("captureLogs"),merged.opt("captureLogs"));
-                JSONObject capability=cloudBase(account);
-                enqueue(db,account,cloudDiff(current,merged,logsChanged&&capability.optBoolean("supportsCaptureLogs")),mode);
+                boolean syncLogs=logsChanged&&cloudBase(account).optBoolean("supportsCaptureLogs");
+                if(changed.length()>0)enqueue(db,account,cloudDiff(current,merged,syncLogs),mode);
+            }
+            boolean needsJournal=!merged.has("portfolioJournal") && !records(merged,"assetHoldings").isEmpty();
+            if(!needsJournal && changed.length()==0 && equal(current,merged)) {
+                put(current,"localRevision",revision);put(current,"cloudAccountId",account);
+                db.setTransactionSuccessful();return current;
             }
             write(db,account,merged);db.setTransactionSuccessful();
         }finally{db.endTransaction();}
@@ -210,7 +222,8 @@ public final class WalletDatabase extends SQLiteOpenHelper {
             ContentValues v=new ContentValues();v.put("cloud_base",secure.encode(cloud));v.put("epoch",epoch);v.put("cursor",cursor);
             v.put("last_sync",System.currentTimeMillis());v.put("error","");
             db.update("accounts",v,"account=?",new String[]{account});
-            write(db,account,view);db.setTransactionSuccessful();
+            if(!equal(local,view))write(db,account,view);
+            db.setTransactionSuccessful();
         }finally{db.endTransaction();}
     }
     public synchronized void setError(String account,String error) {

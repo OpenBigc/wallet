@@ -46,7 +46,7 @@ public final class NotificationHelper {
             NotificationManager.IMPORTANCE_DEFAULT
         );
         channel.setDescription(context.getString(R.string.screen_capture_channel_description));
-        channel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
         notificationManager.createNotificationChannel(channel);
 
         NotificationChannel alertChannel = new NotificationChannel(
@@ -55,7 +55,7 @@ public final class NotificationHelper {
             NotificationManager.IMPORTANCE_HIGH
         );
         alertChannel.setDescription(context.getString(R.string.screen_capture_alert_channel_description));
-        alertChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+        alertChannel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
         notificationManager.createNotificationChannel(alertChannel);
     }
 
@@ -141,7 +141,7 @@ public final class NotificationHelper {
             .setContentIntent(captureIntent)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setCategory(NotificationCompat.CATEGORY_SERVICE)
             .setPriority(NotificationCompat.PRIORITY_LOW)
             .build();
@@ -156,11 +156,10 @@ public final class NotificationHelper {
             .setSmallIcon(android.R.drawable.ic_popup_sync)
             .setContentTitle(NotificationTextFormatter.buildProcessingTitle())
             .setContentText(NotificationTextFormatter.buildProcessingText())
-            .setStyle(new NotificationCompat.BigTextStyle().bigText(NotificationTextFormatter.buildProcessingText()))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setTimeoutAfter(60000L)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setPublicVersion(buildPublicAlertNotification(
@@ -197,10 +196,9 @@ public final class NotificationHelper {
             .setSmallIcon(android.R.drawable.ic_menu_save)
             .setContentTitle(NotificationTextFormatter.buildSuccessTitle())
             .setContentText(resultLine)
-            .setStyle(new NotificationCompat.BigTextStyle().bigText(resultSummary))
             .setAutoCancel(true)
             .setContentIntent(editIntent)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setPublicVersion(buildPublicCaptureResultNotification(context, resultLine, resultSummary))
@@ -228,10 +226,9 @@ public final class NotificationHelper {
             .setSmallIcon(android.R.drawable.ic_menu_save)
             .setContentTitle(title)
             .setContentText(resultText)
-            .setStyle(new NotificationCompat.BigTextStyle().bigText(resultText))
             .setAutoCancel(true)
             .setContentIntent(openIntent)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setCategory(NotificationCompat.CATEGORY_STATUS)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setPublicVersion(buildPublicAlertNotification(context, title, resultText))
@@ -252,7 +249,7 @@ public final class NotificationHelper {
             .setContentTitle(NotificationTextFormatter.buildFailureTitle())
             .setContentText(failureText)
             .setAutoCancel(true)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setCategory(NotificationCompat.CATEGORY_ERROR)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setPublicVersion(
@@ -271,8 +268,8 @@ public final class NotificationHelper {
         return new NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .setContentTitle(title)
-            .setContentText(text)
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentText("打开应用查看")
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .build();
     }
 
@@ -280,9 +277,8 @@ public final class NotificationHelper {
         return new NotificationCompat.Builder(context, ALERT_CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_save)
             .setContentTitle(NotificationTextFormatter.buildSuccessTitle())
-            .setContentText(resultLine)
-            .setStyle(new NotificationCompat.BigTextStyle().bigText(resultSummary))
-            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setContentText("打开应用查看")
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .build();
     }
 

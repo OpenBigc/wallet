@@ -1,6 +1,8 @@
 package com.smartwallet.app.screencapture;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 
@@ -23,6 +25,22 @@ public class CaptureImageStoreTest {
 
         assertNotNull(resolvedFile);
         assertEquals(imageFile.getCanonicalPath(), resolvedFile.getCanonicalPath());
+    }
+
+    @Test
+    public void deleteOwnedImageOnlyDeletesFilesInsideCaptureDirectory() throws Exception {
+        File appFilesDir = Files.createTempDirectory("wallet-files").toFile();
+        File captureDir = new File(appFilesDir, CaptureImageStore.CAPTURE_LOG_DIR_NAME);
+        captureDir.mkdirs();
+        File owned = new File(captureDir, "owned.png");
+        owned.createNewFile();
+        File external = Files.createTempFile("wallet-external", ".png").toFile();
+        CaptureImageStore store = new CaptureImageStore(appFilesDir);
+
+        assertTrue(store.deleteOwnedImage(owned.getAbsolutePath()));
+        assertFalse(owned.exists());
+        assertFalse(store.deleteOwnedImage(external.getAbsolutePath()));
+        assertTrue(external.exists());
     }
 
     @Test

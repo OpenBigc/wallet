@@ -147,6 +147,11 @@ export interface AssetRecurringPlan {
   updatedAt: string;
 }
 
+export interface PortfolioCheckpoint {
+  date: string;
+  holdings: AssetHolding[];
+}
+
 export interface AssetPerformanceSnapshot {
   date: string;
   marketValue: number;
@@ -261,6 +266,7 @@ export interface CashBalanceSetting {
 }
 
 export interface WalletSnapshot {
+  portfolioJournal?: PortfolioCheckpoint[];
   localRevision?: number;
   cloudAccountId?: string;
   storeVersion: number;

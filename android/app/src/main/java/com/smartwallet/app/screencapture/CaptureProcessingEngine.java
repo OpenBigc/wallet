@@ -54,6 +54,7 @@ public final class CaptureProcessingEngine {
             JSONObject failure = captureLogFactory.createFailureLog("retry_prepare", "原图不可用", imagePath, triggerRule, pageInfo);
             if (originalLog != null) { safePut(failure, "id", originalLog.optString("id")); safePut(failure, "capturedAt", originalLog.optString("capturedAt")); }
             owner.upsertCaptureLog(failure);
+            if (owner.isActive()) updateError("原图不可用");
         }
     }
 
@@ -125,6 +126,7 @@ public final class CaptureProcessingEngine {
             CaptureAnalysisResult result = outcome.getResult();
             JSONObject transaction = repository().recordCapturedTransaction(buildTransaction(result, imagePath));
             repository().upsertCaptureLog(captureLogFactory.createCompletedLog(captureLog, outcome, transaction));
+            deleteOwnedImage(imagePath);
             repository().saveAutoBookkeepingSettings(statusUpdate("", System.currentTimeMillis()));
             if (repository().isActive()) {
                 NotificationHelper.showCaptureResult(appContext, transaction);
@@ -158,6 +160,7 @@ public final class CaptureProcessingEngine {
         String summary = result.summary == null ? "" : result.summary;
         if (result.appliedCount == 0) {
             repository().upsertCaptureLog(buildAssetSuccessLog(captureLog, combined, "持仓无变化"));
+            deleteOwnedImage(captureLog.optString("imagePath", ""));
             repository().saveAutoBookkeepingSettings(statusUpdate("", System.currentTimeMillis()));
             if (repository().isActive()) {
                 NotificationHelper.showAssetResult(appContext, "持仓无变化");
@@ -167,6 +170,7 @@ public final class CaptureProcessingEngine {
         }
 
         repository().upsertCaptureLog(buildAssetSuccessLog(captureLog, combined, summary));
+        deleteOwnedImage(captureLog.optString("imagePath", ""));
         repository().saveAutoBookkeepingSettings(statusUpdate("", System.currentTimeMillis()));
         if (repository().isActive()) {
             NotificationHelper.showAssetResult(appContext, summary);
@@ -288,6 +292,10 @@ public final class CaptureProcessingEngine {
             Log.w(TAG, "Failed to persist capture image", exception);
             return "";
         }
+    }
+
+    private void deleteOwnedImage(String imagePath) {
+        captureImageStore.deleteOwnedImage(imagePath);
     }
 
     private byte[] readImageBytes(File imageFile) throws Exception {

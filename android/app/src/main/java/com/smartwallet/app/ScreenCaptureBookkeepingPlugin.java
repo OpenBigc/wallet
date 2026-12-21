@@ -20,6 +20,7 @@ import com.smartwallet.app.accessibility.RememberedPageStore;
 import com.smartwallet.app.data.WalletRepository;
 import com.smartwallet.app.screencapture.CaptureAnalysisClient;
 import com.smartwallet.app.screencapture.CaptureProcessingEngine;
+import com.smartwallet.app.screencapture.CaptureTaskCoordinator;
 import com.smartwallet.app.screencapture.NotificationHelper;
 import java.io.File;
 import java.lang.ref.WeakReference;
@@ -58,7 +59,8 @@ public class ScreenCaptureBookkeepingPlugin extends Plugin {
         if (current != null && current.get() == this) {
             ACTIVE_INSTANCE.set(null);
         }
-        retryExecutor.shutdownNow();
+        // 已接收的重试任务必须运行 finally 释放全局识别锁。
+        retryExecutor.shutdown();
         super.handleOnDestroy();
     }
 
@@ -193,7 +195,26 @@ public class ScreenCaptureBookkeepingPlugin extends Plugin {
             return;
         }
 
-        retryExecutor.execute(() -> processingEngine.retrySavedCapture(imagePath, imageFile, captureLog, owner));
+        CaptureTaskCoordinator coordinator = CaptureTaskCoordinator.getInstance();
+        String retryId = captureLog.optString("id", "");
+        if (!coordinator.tryAcquireRetry(retryId)) {
+            NotificationHelper.showCaptureFailure(getContext(), "已有识别任务正在处理");
+            call.resolve(buildStatus());
+            return;
+        }
+        try {
+            retryExecutor.execute(() -> {
+                try {
+                    processingEngine.retrySavedCapture(imagePath, imageFile, captureLog, owner);
+                } finally {
+                    coordinator.releaseRetry(retryId);
+                }
+            });
+        } catch (RuntimeException exception) {
+            coordinator.releaseRetry(retryId);
+            processingEngine.recordFailure(owner, "retry_prepare", "重试任务无法启动", imagePath,
+                captureLog.optString("triggerRule", ""), null, captureLog);
+        }
         call.resolve(buildStatus());
     }
 

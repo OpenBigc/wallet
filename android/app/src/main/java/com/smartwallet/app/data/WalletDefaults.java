@@ -123,6 +123,7 @@ public final class WalletDefaults {
         safePut(merged, "recurringProfiles", cloneArray(candidate.optJSONArray("recurringProfiles")));
         safePut(merged, "assetHoldings", cloneArray(candidate.optJSONArray("assetHoldings")));
         safePut(merged, "assetQuoteCache", cloneArray(candidate.optJSONArray("assetQuoteCache")));
+        if (candidate.has("portfolioJournal")) safePut(merged, "portfolioJournal", cloneArray(candidate.optJSONArray("portfolioJournal")));
         safePut(merged, "assetRecurringPlans", cloneArray(candidate.optJSONArray("assetRecurringPlans")));
         safePut(merged, "assetPerformanceHistory", cloneArray(candidate.optJSONArray("assetPerformanceHistory")));
         safePut(merged, "assetTradeRecords", cloneArray(candidate.optJSONArray("assetTradeRecords")));

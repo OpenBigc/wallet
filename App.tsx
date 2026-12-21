@@ -1,3 +1,5 @@
+import { getNativeAccountId } from './services/nativeScope';
+import { refreshPortfolio } from './services/weeklyPortfolio';
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LayoutDashboard, PieChart, Plus, BarChart3, Settings as SettingsIcon } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
@@ -7,18 +9,13 @@ import {
   AppSettings,
   AssetHolding,
   AssetImportCandidate,
-  AssetPerformanceSnapshot,
-  AssetQuote,
   AssetRecurringPlan,
   AssetTradeRecord,
-  AutoBookkeepingSettings,
-  CaptureAttemptLog,
   Category,
   FundQuoteSourceOption,
   FundQuoteSourceTestResult,
   LLMConfig,
   LLMConfigTestResult,
-  RecurringProfile,
   Transaction,
   WalletBackupData,
   WalletSnapshot,
@@ -30,14 +27,7 @@ import AddTransaction from './components/AddTransaction';
 const Settings = lazy(() => import('./components/Settings'));
 import AppUpdate from './components/AppUpdate';
 import {
-  addNativeCaptureListener,
-  addNativeDeepLinkListener,
-  addNativeStatusListener,
-  buildDefaultSnapshot,
-  consumePendingNativeDeepLink,
-  defaultAutoBookkeepingSettings,
   deleteNativeTransaction,
-  getNativeAutoBookkeepingStatus,
   hasLegacyWebStorage,
   isAndroidNative,
   loadNativeSnapshot,
@@ -71,18 +61,10 @@ import { mergeBackupData } from './services/dataBackup';
 import { calculateCashBalance } from './services/cashBalance';
 import { getExternalBills } from './services/externalBills';
 import { Cloud, getCloudStatus } from './services/cloudSync';
-import { getNativeAccountId } from './services/nativeScope';
+import { useWalletState } from './hooks/useWalletState';
+import { useWalletInitialization } from './hooks/useWalletInitialization';
 import {
-  buildAssetPositions,
-  buildWeeklyPerformanceSnapshot,
-  convertAssetPositionsToCny,
   getAssetCurrency,
-  getLastCompletedWeekEnd,
-  getUsdCnyRate,
-  hasCompleteWeeklyPerformanceInputs,
-  isAssetQuoteCacheCurrent,
-  mergeAssetPerformanceHistory,
-  mergeWeeklyAssetQuotes,
   normalizeAssetImportCandidate,
   planAssetScreenshotChanges,
   summarizeAssetScreenshotChanges,
@@ -97,153 +79,33 @@ const App: React.FC = () => {
   const [editingTransaction, setEditingTransaction] = useState<Transaction | null>(null);
   const [pendingEditTransactionId, setPendingEditTransactionId] = useState('');
 
-  const [snapshotMeta, setSnapshotMeta] = useState<Pick<WalletSnapshot, 'storeVersion' | 'migratedFromWebStorage' | 'localRevision' | 'cloudAccountId'>>({
-    storeVersion: 1,
-    migratedFromWebStorage: false,
-  });
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [captureLogs, setCaptureLogs] = useState<CaptureAttemptLog[]>([]);
-  const [categories, setCategories] = useState<Category[]>(buildDefaultSnapshot().categories);
-  const [recurringProfiles, setRecurringProfiles] = useState<RecurringProfile[]>([]);
-  const [assetHoldings, setAssetHoldings] = useState<AssetHolding[]>([]);
-  const [assetQuoteCache, setAssetQuoteCache] = useState<AssetQuote[]>([]);
-  const [assetRecurringPlans, setAssetRecurringPlans] = useState<AssetRecurringPlan[]>([]);
-  const [assetPerformanceHistory, setAssetPerformanceHistory] = useState<AssetPerformanceSnapshot[]>([]);
-  const [assetTradeRecords, setAssetTradeRecords] = useState<AssetTradeRecord[]>([]);
-  const [llmConfig, setLlmConfig] = useState<LLMConfig>(buildDefaultSnapshot().llmConfig);
-  const [appSettings, setAppSettings] = useState<AppSettings>(buildDefaultSnapshot().appSettings);
-  const [autoBookkeepingSettings, setAutoBookkeepingSettings] = useState<AutoBookkeepingSettings>(defaultAutoBookkeepingSettings());
-  const [isInitialized, setIsInitialized] = useState(false);
+  const webAssetRevision = useRef(0);
+  const onSnapshotApplied = useCallback(() => {
+    webAssetRevision.current += 1;
+  }, []);
+  const {
+    transactions, setTransactions, captureLogs, categories, recurringProfiles,
+    assetHoldings, setAssetHoldings, assetQuoteCache, setAssetQuoteCache,
+    assetRecurringPlans, setAssetRecurringPlans, assetPerformanceHistory, setAssetPerformanceHistory,
+    assetTradeRecords, setAssetTradeRecords, setPortfolioJournal,
+    llmConfig, setLlmConfig, appSettings, autoBookkeepingSettings, setAutoBookkeepingSettings,
+    isInitialized, setIsInitialized, storageError, setStorageError, isHydratingRef,
+    llmConfigSaveRequestRef, llmConfigPendingRef, hasLoadedRef, applySnapshot, buildCurrentSnapshot,
+  } = useWalletState(onSnapshotApplied);
   const externalBills = useMemo(() => getExternalBills(transactions, assetTradeRecords), [transactions, assetTradeRecords]);
   const cashBalance = useMemo(
     () => calculateCashBalance(transactions, assetTradeRecords, appSettings.cashBalanceSetting),
     [transactions, assetTradeRecords, appSettings.cashBalanceSetting],
   );
   const syncingAssetsRef = useRef(false);
-  const webAssetRevision = useRef(0);
   const [assetSyncNotice, setAssetSyncNotice] = useState('');
-  const isHydratingRef = useRef(false);
-  const llmConfigSaveRequestRef = useRef(0);
-  const llmConfigPendingRef = useRef(0);
-  const appliedRevisionRef = useRef({accountId: '', revision: 0});
-  const hasLoadedRef = useRef(false);
-  const [storageError, setStorageError] = useState('');
 
   const getTodayKey = () => toLocalDateKey(new Date());
 
-  const applySnapshot = useCallback((snapshot: WalletSnapshot) => {
-    if (snapshot.cloudAccountId) {
-      if (snapshot.cloudAccountId !== getNativeAccountId()) return;
-      if (appliedRevisionRef.current.accountId === snapshot.cloudAccountId &&
-          (snapshot.localRevision ?? 0) < appliedRevisionRef.current.revision) return;
-      appliedRevisionRef.current = {accountId: snapshot.cloudAccountId, revision: snapshot.localRevision ?? 0};
-    }
-    hasLoadedRef.current = true;
-    webAssetRevision.current += 1;
-    setSnapshotMeta({
-      storeVersion: snapshot.storeVersion,
-      migratedFromWebStorage: snapshot.migratedFromWebStorage,
-      localRevision: snapshot.localRevision,
-      cloudAccountId: snapshot.cloudAccountId,
-    });
-    setTransactions(snapshot.transactions);
-    setCaptureLogs(snapshot.captureLogs);
-    setCategories(snapshot.categories);
-    setRecurringProfiles(snapshot.recurringProfiles);
-    setAssetHoldings(snapshot.assetHoldings);
-    setAssetQuoteCache(snapshot.assetQuoteCache);
-    setAssetRecurringPlans(snapshot.assetRecurringPlans);
-    setAssetPerformanceHistory(snapshot.assetPerformanceHistory);
-    setAssetTradeRecords(snapshot.assetTradeRecords);
-    if (llmConfigPendingRef.current === 0) setLlmConfig(snapshot.llmConfig);
-    setAppSettings(snapshot.appSettings);
-    setAutoBookkeepingSettings(snapshot.autoBookkeepingSettings);
-  }, []);
-
-  const buildCurrentSnapshot = useCallback(
-    (): WalletSnapshot =>
-      normalizeSnapshot({
-        storeVersion: snapshotMeta.storeVersion,
-        migratedFromWebStorage: snapshotMeta.migratedFromWebStorage,
-        localRevision: snapshotMeta.localRevision,
-        cloudAccountId: snapshotMeta.cloudAccountId,
-        transactions,
-        captureLogs,
-        categories,
-        recurringProfiles,
-        assetHoldings,
-        assetQuoteCache,
-        assetRecurringPlans,
-        assetPerformanceHistory,
-        assetTradeRecords,
-        llmConfig,
-        appSettings,
-        autoBookkeepingSettings,
-      }),
-    [
-      assetHoldings,
-      assetPerformanceHistory,
-      assetTradeRecords,
-      assetQuoteCache,
-      assetRecurringPlans,
-      autoBookkeepingSettings,
-      captureLogs,
-      categories,
-      llmConfig,
-      appSettings,
-      recurringProfiles,
-      snapshotMeta,
-      transactions,
-    ],
-  );
-
-  const refreshNativeSnapshot = useCallback(async () => {
+  const refreshNativeSnapshot = useCallback(async (signal?: AbortSignal) => {
     const snapshot = normalizeSnapshot(await loadNativeSnapshot());
-    applySnapshot(snapshot);
+    if (!signal?.aborted) applySnapshot(snapshot);
   }, [applySnapshot]);
-
-  useEffect(() => {
-    if (!runningInAndroid) return;
-    let disposed = false;
-    let previousAccount = getNativeAccountId();
-    const update = async () => {
-      const status = await getCloudStatus();
-      if (disposed) return;
-      if (status.accountId !== previousAccount) {
-        previousAccount = status.accountId;
-        setIsAddModalOpen(false);
-        setEditingTransaction(null);
-        setPendingEditTransactionId('');
-      }
-      await refreshNativeSnapshot();
-    };
-    const listener = Cloud.addListener('cloudChanged', event => {
-      if (event.dataChanged) void update().catch(() => {});
-    });
-    const sync = () => {
-      if (document.visibilityState === 'visible') void Cloud.syncNow().catch(() => {});
-    };
-    const timer = window.setInterval(sync, 60000);
-    window.addEventListener('online', sync);
-    document.addEventListener('visibilitychange', sync);
-    void getCloudStatus().then(sync).catch(() => {});
-    return () => {
-      disposed = true;
-      window.clearInterval(timer);
-      window.removeEventListener('online', sync);
-      document.removeEventListener('visibilitychange', sync);
-      void listener.then(handle => handle.remove());
-    };
-  }, [runningInAndroid, refreshNativeSnapshot]);
-
-  useEffect(() => {
-    const onError = (event: PromiseRejectionEvent) => {
-      event.preventDefault();
-      setStorageError(event.reason instanceof Error ? event.reason.message : '操作失败');
-    };
-    window.addEventListener('unhandledrejection', onError);
-    return () => window.removeEventListener('unhandledrejection', onError);
-  }, []);
 
   const mergeWithLegacyWebStorage = useCallback(
     async (nativeSnapshot: WalletSnapshot) => {
@@ -325,18 +187,6 @@ const App: React.FC = () => {
     [processAssetRecurringPlans, runningInAndroid],
   );
 
-  const refreshAutoBookkeepingStatus = useCallback(async () => {
-    if (!runningInAndroid) {
-      return;
-    }
-
-    const status = await getNativeAutoBookkeepingStatus();
-    setAutoBookkeepingSettings((previous) => ({
-      ...previous,
-      ...status,
-    }));
-  }, [runningInAndroid]);
-
   const queueDeepLink = useCallback((url?: string) => {
     if (!url) {
       return;
@@ -391,86 +241,21 @@ const App: React.FC = () => {
     [applySnapshot, buildCurrentSnapshot, runningInAndroid, transactions],
   );
 
-  useEffect(() => {
-    let isMounted = true;
-    let captureHandle: { remove: () => Promise<void> } | null = null;
-    let statusHandle: { remove: () => Promise<void> } | null = null;
-    let deepLinkHandle: { remove: () => Promise<void> } | null = null;
-
-    const initialize = async () => {
-      isHydratingRef.current = true;
-
-      try {
-        if (runningInAndroid) await getCloudStatus();
-        let initialSnapshot = runningInAndroid ? await loadNativeSnapshot() : normalizeSnapshot(loadWebSnapshot());
-        if (runningInAndroid) {
-          initialSnapshot = await mergeWithLegacyWebStorage(initialSnapshot);
-        }
-
-        const resolvedSnapshot = await resolveSnapshotOnLoad(initialSnapshot);
-        if (!isMounted) {
-          return;
-        }
-
-        applySnapshot(resolvedSnapshot);
-
-        if (runningInAndroid) {
-          const status = await getNativeAutoBookkeepingStatus();
-          setAutoBookkeepingSettings((previous) => ({
-            ...previous,
-            ...status,
-          }));
-
-          captureHandle = await addNativeCaptureListener(async () => {
-            await refreshNativeSnapshot();
-            await refreshAutoBookkeepingStatus();
-          });
-
-          statusHandle = await addNativeStatusListener((statusPayload) => {
-            if (!statusPayload) {
-              return;
-            }
-            setAutoBookkeepingSettings((previous) => ({
-              ...previous,
-              ...statusPayload,
-            }));
-            void refreshNativeSnapshot();
-          });
-
-          deepLinkHandle = await addNativeDeepLinkListener((url) => {
-            queueDeepLink(typeof url === 'string' ? url : undefined);
-          });
-
-          queueDeepLink(await consumePendingNativeDeepLink());
-        }
-      } catch (error) {
-        setStorageError(error instanceof Error ? error.message : '数据读取失败');
-        return;
-      } finally {
-        if (isMounted) {
-          setIsInitialized(true);
-        }
-        isHydratingRef.current = false;
-      }
-    };
-
-    void initialize();
-
-    return () => {
-      isMounted = false;
-      void captureHandle?.remove();
-      void statusHandle?.remove();
-      void deepLinkHandle?.remove();
-    };
-  }, [
+  useWalletInitialization({
+    runningInAndroid,
     applySnapshot,
     mergeWithLegacyWebStorage,
-    queueDeepLink,
-    refreshAutoBookkeepingStatus,
-    refreshNativeSnapshot,
     resolveSnapshotOnLoad,
-    runningInAndroid,
-  ]);
+    refreshNativeSnapshot,
+    queueDeepLink,
+    setAutoBookkeepingSettings,
+    setIsAddModalOpen,
+    setEditingTransaction,
+    setPendingEditTransactionId,
+    setIsInitialized,
+    setStorageError,
+    isHydratingRef,
+  });
 
   useEffect(() => {
     if (!pendingEditTransactionId) {
@@ -704,86 +489,26 @@ const App: React.FC = () => {
 
   const syncAssetQuotesForSnapshot = useCallback(
     async (baseSnapshot: WalletSnapshot, force = false) => {
-      const { appSettings, assetHoldings, assetTradeRecords, transactions } = baseSnapshot;
-      const needsUsdCashRate = Boolean(calculateCashBalance(transactions, assetTradeRecords, appSettings.cashBalanceSetting)?.USD);
-      if ((!assetHoldings.length && !needsUsdCashRate) || syncingAssetsRef.current) {
-        return;
-      }
-
-      const assetRevision = webAssetRevision.current;
+      if (syncingAssetsRef.current) return;
+      const revision = webAssetRevision.current;
       syncingAssetsRef.current = true;
       try {
-        const recurringResult = await processAssetRecurringPlans(baseSnapshot);
-        const workingSnapshot = recurringResult.snapshot;
-        const weekEnd = getLastCompletedWeekEnd();
-        const hasWeeklySnapshot = workingSnapshot.assetPerformanceHistory.some(
-          (item) => item.date === weekEnd && item.period === 'week',
-        );
-        const needsWeeklyQuotes =
-          force || !hasWeeklySnapshot || !isAssetQuoteCacheCurrent(workingSnapshot.assetHoldings, workingSnapshot.assetQuoteCache, weekEnd, needsUsdCashRate);
-
-        if (!needsWeeklyQuotes && !recurringResult.hasUpdates) {
-          return;
+        const recurring = await processAssetRecurringPlans(baseSnapshot);
+        const result = await refreshPortfolio(recurring.snapshot,
+          runningInAndroid ? syncNativeWeeklyAssetQuotes : syncWebWeeklyAssetQuotes, force);
+        if (webAssetRevision.current !== revision) return;
+        setAssetSyncNotice(result.failed ? '行情未补齐' : '');
+        if (result.snapshot === baseSnapshot) return;
+        const next = normalizeSnapshot(result.snapshot);
+        if (runningInAndroid) applySnapshot(await saveNativeSnapshot(next));
+        else {
+          setAssetHoldings(next.assetHoldings);
+          setAssetQuoteCache(next.assetQuoteCache);
+          setAssetRecurringPlans(next.assetRecurringPlans);
+          setAssetPerformanceHistory(next.assetPerformanceHistory);
+          setAssetTradeRecords(next.assetTradeRecords);
+          setPortfolioJournal(next.portfolioJournal);
         }
-
-        let nextSnapshot = workingSnapshot;
-        if (needsWeeklyQuotes) {
-          const quotes = runningInAndroid
-            ? await syncNativeWeeklyAssetQuotes(workingSnapshot.assetHoldings, appSettings.fundQuoteSource, weekEnd, needsUsdCashRate)
-            : await syncWebWeeklyAssetQuotes(workingSnapshot.assetHoldings, appSettings.fundQuoteSource, weekEnd, needsUsdCashRate);
-          const updatedQuoteCache = mergeWeeklyAssetQuotes(workingSnapshot.assetQuoteCache, quotes, weekEnd);
-          const quoteNameMap = new Map<string, AssetQuote>(
-            quotes.filter((quote) => quote.name.trim()).map((quote) => [`${quote.assetType}:${quote.code}`, quote]),
-          );
-          const assetHoldingsWithNames = workingSnapshot.assetHoldings.map((holding) => {
-            const quote = quoteNameMap.get(`${holding.assetType}:${holding.code}`);
-            const quoteName = quote?.name.trim();
-            if (!quoteName || holding.name === quoteName) {
-              return holding;
-            }
-            return {
-              ...holding,
-              name: quoteName,
-              updatedAt: quote.syncedAt || new Date().toISOString(),
-            };
-          });
-          // 不完整行情会在后续同步补齐；同一周允许覆盖更新此前的完整快照。
-          const usdCnyRate = getUsdCnyRate(updatedQuoteCache);
-          const hasCompleteInputs = hasCompleteWeeklyPerformanceInputs(
-            assetHoldingsWithNames,
-            updatedQuoteCache,
-            weekEnd,
-            needsUsdCashRate,
-          );
-          const nextPerformanceSnapshot = !hasCompleteInputs ? null : buildWeeklyPerformanceSnapshot(
-            convertAssetPositionsToCny(
-              buildAssetPositions(assetHoldingsWithNames, updatedQuoteCache),
-              usdCnyRate,
-            ),
-            updatedQuoteCache.find((quote) => quote.assetType === 'index' && quote.code === '000001'),
-            weekEnd,
-          );
-          nextSnapshot = normalizeSnapshot({
-            ...workingSnapshot,
-            assetHoldings: assetHoldingsWithNames,
-            assetQuoteCache: updatedQuoteCache,
-            assetPerformanceHistory: mergeAssetPerformanceHistory(
-              workingSnapshot.assetPerformanceHistory,
-              nextPerformanceSnapshot,
-            ),
-          });
-        }
-
-        if (runningInAndroid) {
-          applySnapshot(await saveNativeSnapshot(nextSnapshot));
-        } else if (webAssetRevision.current === assetRevision) {
-          setAssetHoldings(nextSnapshot.assetHoldings);
-          setAssetQuoteCache(nextSnapshot.assetQuoteCache);
-          setAssetRecurringPlans(nextSnapshot.assetRecurringPlans);
-          setAssetPerformanceHistory(nextSnapshot.assetPerformanceHistory);
-          setAssetTradeRecords(nextSnapshot.assetTradeRecords);
-        }
-        setAssetSyncNotice('');
       } catch (error) {
         console.error('Failed to sync asset quotes', error);
         setAssetSyncNotice('行情同步失败');
@@ -794,10 +519,22 @@ const App: React.FC = () => {
     [applySnapshot, processAssetRecurringPlans, runningInAndroid],
   );
 
+  const lastAssetRequest = useRef('');
   useEffect(() => {
     if (!isInitialized || !hasLoadedRef.current) return;
-    void syncAssetQuotesForSnapshot(buildCurrentSnapshot());
-  }, [buildCurrentSnapshot, isInitialized, syncAssetQuotesForSnapshot]);
+    const refresh = () => {
+      if (document.visibilityState === 'hidden') return;
+      const key = JSON.stringify([toLocalDateKey(new Date()), getNativeAccountId(),
+        assetHoldings.map(h => [h.id, h.code, h.shares, h.costAmount]),
+        assetRecurringPlans, assetTradeRecords, appSettings.fundQuoteSource, Boolean(cashBalance?.USD)]);
+      if (key === lastAssetRequest.current) return;
+      lastAssetRequest.current = key;
+      void syncAssetQuotesForSnapshot(buildCurrentSnapshot());
+    };
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    return () => document.removeEventListener('visibilitychange', refresh);
+  }, [buildCurrentSnapshot, isInitialized, syncAssetQuotesForSnapshot, cashBalance?.USD]);
 
   const handleFetchTradeQuote = useCallback(
     async (holding: AssetHolding) => {

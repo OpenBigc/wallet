@@ -41,7 +41,6 @@ public class CaptureLogFactory {
         boolean manual = triggerRule == null || triggerRule.isEmpty();
         safePut(log, "triggerType", manual ? "manual" : "automatic");
         if (!manual) safePut(log, "triggerRule", triggerRule);
-        if (manual && pageInfo != null) safePut(log, "pageInfo", pageInfo);
         safePut(log, "id", idProvider.next());
         safePut(log, "capturedAt", formatTimestamp(timeProvider.now()));
         safePut(log, "status", "processing");

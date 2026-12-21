@@ -1,22 +1,7 @@
-import React, { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import {
-  Bot,
-  CheckCircle2,
-  ChevronDown,
-  ChevronRight,
-  ChevronUp,
-  CircleAlert,
-  Clock3,
-  Download,
-  RefreshCcw,
-  Trash2,
-  Upload,
-} from 'lucide-react';
+import React, { useState } from 'react';
 import { Capacitor } from '@capacitor/core';
-import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
-
 import {
-  AutoBookkeepingSettings,
+  AutoBookkeepingSettings as AutoBookkeepingSettingsData,
   AppSettings,
   AssetHolding,
   AssetPerformanceSnapshot,
@@ -24,7 +9,6 @@ import {
   AssetTradeRecord,
   CaptureAttemptLog,
   Category,
-  FundQuoteSource,
   FundQuoteSourceOption,
   FundQuoteSourceTestResult,
   LLMConfig,
@@ -33,26 +17,15 @@ import {
   Transaction,
   WalletBackupData,
 } from '../types';
-import { buildBackupPayload, parseBackupFile } from '../services/dataBackup';
-import { DEFAULT_CAPTURE_PROMPT } from '../services/walletStore';
 import AccessibilityRecoverySetup from './AccessibilityRecoverySetup';
 import CaptureLogs from './CaptureLogs';
-import CloudAccount from './CloudAccount';
-import { requestUpdateCheck } from '../services/appUpdate';
-
-const FUND_QUOTE_SOURCES: Array<{
-  id: FundQuoteSourceOption;
-  name: string;
-}> = [
-  { id: 'eastmoney', name: '东方财富' },
-  { id: 'sina', name: '新浪财经' },
-  { id: 'tencent', name: '腾讯财经' },
-  { id: 'legacy', name: '天天基金' },
-];
-
-type FundSourceCheck = {
-  status: 'testing' | 'available' | 'unavailable';
-};
+import CloudSyncSettings from './settings/CloudSyncSettings';
+import AutoBookkeepingSettings from './settings/AutoBookkeepingSettings';
+import BackupSettings from './settings/BackupSettings';
+import ModelSettings from './settings/ModelSettings';
+import PreferencesSettings from './settings/PreferencesSettings';
+import UpdateSettings from './settings/UpdateSettings';
+import SettingsPanel, { SectionHeader } from './settings/SettingsPanel';
 
 interface SettingsProps {
   transactions: Transaction[];
@@ -63,7 +36,7 @@ interface SettingsProps {
   assetPerformanceHistory: AssetPerformanceSnapshot[];
   assetTradeRecords: AssetTradeRecord[];
   llmConfig: LLMConfig;
-  autoBookkeepingSettings: AutoBookkeepingSettings;
+  autoBookkeepingSettings: AutoBookkeepingSettingsData;
   appSettings: AppSettings;
   captureLogs: CaptureAttemptLog[];
   onImport: (data: WalletBackupData, mode: 'append' | 'overwrite') => Promise<void>;
@@ -77,221 +50,10 @@ interface SettingsProps {
   onRetryCaptureLog: (logId: string) => Promise<void> | void;
 }
 
-const Settings: React.FC<SettingsProps> = ({
-  transactions,
-  categories,
-  recurringProfiles,
-  assetHoldings,
-  assetRecurringPlans,
-  assetPerformanceHistory,
-  assetTradeRecords,
-  llmConfig,
-  autoBookkeepingSettings,
-  appSettings,
-  captureLogs,
-  onImport,
-  onUpdateLLMConfig,
-  onUpdateAppSettings,
-  onTestFundQuoteSource,
-  onOpenAccessibilitySettings,
-  onTogglePaymentAutoCapture,
-  onRemoveRememberedPage,
-  onTestModelConfig,
-  onRetryCaptureLog,
-}) => {
-  const fileInputRef = useRef<HTMLInputElement>(null);
-  const capturePromptRef = useRef<HTMLTextAreaElement>(null);
-  const capturePromptSelectionRef = useRef<{
-    start: number;
-    end: number;
-    direction: 'forward' | 'backward' | 'none';
-  } | null>(null);
-  const [importMode, setImportMode] = useState<'append' | 'overwrite'>('append');
-  const [isUpdatingPaymentAutoCapture, setIsUpdatingPaymentAutoCapture] = useState(false);
-  const [removingPageKeys, setRemovingPageKeys] = useState<Record<string, boolean>>({});
-  const rememberedPages = autoBookkeepingSettings.rememberedPages ?? [];
-  const [isTestingModel, setIsTestingModel] = useState(false);
-  const [modelTestResult, setModelTestResult] = useState<LLMConfigTestResult | null>(null);
-  const [isAdvancedConfigOpen, setIsAdvancedConfigOpen] = useState(false);
+const Settings: React.FC<SettingsProps> = (props) => {
   const [activeSection, setActiveSection] = useState<string | null>(null);
   const toggleSection = (section: string) => setActiveSection(current => current === section ? null : section);
-  const [isModelTestDetailsOpen, setIsModelTestDetailsOpen] = useState(false);
-  const [fundSourceChecks, setFundSourceChecks] = useState<Partial<Record<FundQuoteSourceOption, FundSourceCheck>>>({});
-
   const isAndroidNative = Capacitor.getPlatform() === 'android';
-  const llmConfigured = Boolean(llmConfig.apiKey && llmConfig.baseUrl && llmConfig.modelName);
-
-  useLayoutEffect(() => {
-    const textarea = capturePromptRef.current;
-    const selection = capturePromptSelectionRef.current;
-    if (!textarea || !selection || document.activeElement !== textarea) {
-      return;
-    }
-
-    const textLength = textarea.value.length;
-    textarea.setSelectionRange(
-      Math.min(selection.start, textLength),
-      Math.min(selection.end, textLength),
-      selection.direction,
-    );
-  }, [llmConfig.capturePrompt]);
-
-  const rememberCapturePromptSelection = (textarea: HTMLTextAreaElement) => {
-    capturePromptSelectionRef.current = {
-      start: textarea.selectionStart,
-      end: textarea.selectionEnd,
-      direction: textarea.selectionDirection,
-    };
-  };
-
-  const handleExport = async () => {
-    const backupContent = JSON.stringify(
-      buildBackupPayload({
-        transactions,
-        categories,
-        recurringProfiles,
-        assetHoldings,
-        assetRecurringPlans,
-        assetPerformanceHistory,
-        assetTradeRecords,
-      }),
-      null,
-      2,
-    );
-    const fileName = `smartwallet_backup_${new Date().toISOString().split('T')[0]}.json`;
-
-    try {
-      if (Capacitor.isNativePlatform()) {
-        const result = await Filesystem.writeFile({
-          path: fileName,
-          data: backupContent,
-          directory: Directory.Documents,
-          encoding: Encoding.UTF8,
-        });
-
-        alert(`JSON备份已导出到: ${result.uri}`);
-        return;
-      }
-
-      const blob = new Blob([backupContent], { type: 'application/json;charset=utf-8;' });
-      const url = URL.createObjectURL(blob);
-      const link = document.createElement('a');
-      link.href = url;
-      link.setAttribute('download', fileName);
-      document.body.appendChild(link);
-      link.click();
-      document.body.removeChild(link);
-      URL.revokeObjectURL(url);
-    } catch (error) {
-      console.error('Export failed:', error);
-      alert('导出 JSON 备份失败，请重试');
-    }
-  };
-
-  const processImport = (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    if (!file) {
-      return;
-    }
-
-    const reader = new FileReader();
-    reader.onload = async (loadEvent) => {
-      const content = loadEvent.target?.result as string;
-      if (!content) {
-        return;
-      }
-
-      try {
-        const importedBackup = parseBackupFile(content, importMode);
-
-        await onImport(importedBackup, importMode);
-      } catch (error) {
-        console.error('Import failed:', error);
-        alert(error instanceof Error ? error.message : '未能解析备份文件，请检查 JSON 格式。');
-      }
-    };
-
-    reader.readAsText(file);
-    if (fileInputRef.current) {
-      fileInputRef.current.value = '';
-    }
-  };
-
-  const handleTogglePaymentAutoCapture = async () => {
-    setIsUpdatingPaymentAutoCapture(true);
-    try {
-      await onTogglePaymentAutoCapture(!autoBookkeepingSettings.paymentAutoCapture);
-    } finally {
-      setIsUpdatingPaymentAutoCapture(false);
-    }
-  };
-
-  const handleRemoveRememberedPage = async (key: string) => {
-    setRemovingPageKeys((current) => ({ ...current, [key]: true }));
-    try {
-      await onRemoveRememberedPage(key);
-    } finally {
-      setRemovingPageKeys((current) => {
-        const nextState = { ...current };
-        delete nextState[key];
-        return nextState;
-      });
-    }
-  };
-
-  const handleTestModel = async () => {
-    setIsTestingModel(true);
-    setModelTestResult(null);
-    setIsModelTestDetailsOpen(false);
-    try {
-      const result = await onTestModelConfig();
-      setModelTestResult(result);
-    } catch (error) {
-      setModelTestResult({
-        ok: false,
-        message: error instanceof Error ? error.message : '模型测试失败',
-        elapsedMs: 0,
-        httpStatus: 0,
-        endpoint: llmConfig.baseUrl,
-        modelName: llmConfig.modelName,
-        assistantReplyRaw: '',
-        responseBodyRaw: '',
-        failureStage: 'client',
-      });
-    } finally {
-      setIsTestingModel(false);
-    }
-  };
-
-  const handleSelectFundQuoteSource = async (source: FundQuoteSourceOption) => {
-    if (fundSourceChecks[source]?.status === 'testing') {
-      return;
-    }
-    setFundSourceChecks((current) => ({
-      ...current,
-      [source]: { status: 'testing' },
-    }));
-    try {
-      const result = await onTestFundQuoteSource(source);
-      setFundSourceChecks((current) => ({
-        ...current,
-        [source]: {
-          status: result.ok ? 'available' : 'unavailable',
-        },
-      }));
-      if (result.ok) {
-        await onUpdateAppSettings({
-          ...appSettings,
-          fundQuoteSource: source as FundQuoteSource,
-        });
-      }
-    } catch {
-      setFundSourceChecks((current) => ({
-        ...current,
-        [source]: { status: 'unavailable' },
-      }));
-    }
-  };
 
   return (
     <div className="space-y-6 pb-12">
@@ -299,467 +61,48 @@ const Settings: React.FC<SettingsProps> = ({
         <SectionHeader title="记账" />
         <div className="overflow-hidden rounded-3xl border border-border bg-white divide-y divide-border">
           <SettingsPanel id="setup" title="使用设置" open={activeSection === 'setup'} onToggle={toggleSection}>
-            {isAndroidNative && <AccessibilityRecoverySetup onOpenAccessibilitySettings={onOpenAccessibilitySettings} />}
-            <details className="rounded-2xl border border-border">
-              <summary className="flex cursor-pointer items-center justify-between gap-3 px-4 py-4 text-sm font-semibold text-primary">
-                识别模型<span className="text-xs font-normal text-secondary">{llmConfigured ? '已配置' : '未配置'}</span>
-              </summary>
-              <div className="border-t border-border p-4">
-            <div className="pt-2">
-              <div className="flex flex-col gap-4">
-                <div className="grid gap-4">
-                  <ConfigField label="API 密钥">
-                    <input
-                      type="password"
-                      value={llmConfig.apiKey}
-                      onChange={(event) => onUpdateLLMConfig({ ...llmConfig, apiKey: event.target.value })}
-                      placeholder="sk-..."
-                      className="w-full rounded-2xl border border-border bg-surface px-4 py-3 text-sm text-primary"
-                    />
-                  </ConfigField>
-
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <ConfigField label="接口地址">
-                      <input
-                        type="text"
-                        value={llmConfig.baseUrl}
-                        onChange={(event) => onUpdateLLMConfig({ ...llmConfig, baseUrl: event.target.value })}
-                        placeholder="https://api.openai.com/v1"
-                        className="w-full rounded-2xl border border-border bg-surface px-4 py-3 text-sm text-primary"
-                      />
-                    </ConfigField>
-                    <ConfigField label="模型名称">
-                      <input
-                        type="text"
-                        value={llmConfig.modelName}
-                        onChange={(event) => onUpdateLLMConfig({ ...llmConfig, modelName: event.target.value })}
-                        placeholder="填写支持图片输入的模型"
-                        className="w-full rounded-2xl border border-border bg-surface px-4 py-3 text-sm text-primary"
-                      />
-                    </ConfigField>
-                  </div>
-                </div>
-
-                <div className="rounded-3xl border border-border bg-surface/40 p-4">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="text-sm font-semibold text-primary">模型连通性测试</span>
-                      {!llmConfigured && <InlineBadge tone="warning">未完成配置</InlineBadge>}
-                    </div>
-                    <button
-                      onClick={handleTestModel}
-                      disabled={isTestingModel || !isAndroidNative || !llmConfigured}
-                      className="inline-flex min-w-[8rem] items-center justify-center gap-2 rounded-2xl bg-zinc-900 px-4 py-3 text-sm font-semibold text-white transition-colors disabled:cursor-not-allowed disabled:bg-zinc-200 disabled:text-zinc-400"
-                    >
-                      <Bot className="w-4 h-4" />
-                      {isTestingModel ? '测试中...' : '测试模型'}
-                    </button>
-                  </div>
-
-                  {modelTestResult && (
-                    <div className="mt-4 space-y-4">
-                      <div
-                        className={`rounded-2xl border px-4 py-3 text-sm font-medium ${
-                          modelTestResult.ok
-                            ? 'border-emerald-100 bg-emerald-50 text-emerald-800'
-                            : 'border-amber-100 bg-amber-50 text-amber-800'
-                        }`}
-                      >
-                        {modelTestResult.message}
-                      </div>
-
-                      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-                        <LogMeta label="测试结果" value={modelTestResult.ok ? '成功' : '失败'} />
-                        <LogMeta label="耗时" value={`${modelTestResult.elapsedMs} ms`} />
-                        <LogMeta label="HTTP 状态" value={String(modelTestResult.httpStatus || 0)} />
-                        <LogMeta label="失败阶段" value={modelTestResult.failureStage || '无'} />
-                      </div>
-
-                      <button
-                        type="button"
-                        onClick={() => setIsModelTestDetailsOpen((current) => !current)}
-                        className="inline-flex items-center gap-2 text-sm font-medium text-secondary transition-colors hover:text-primary"
-                      >
-                        {isModelTestDetailsOpen ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
-                        查看响应详情
-                      </button>
-
-                      {isModelTestDetailsOpen && (
-                        <div className="space-y-3">
-                          <LogPanel title="模型原始回复" content={modelTestResult.assistantReplyRaw || '没有拿到模型回复。'} />
-                          <LogPanel title="HTTP 原始响应" content={modelTestResult.responseBodyRaw || '没有返回 HTTP 响应正文。'} />
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setIsAdvancedConfigOpen((current) => !current)}
-                  className="flex w-full items-center justify-between rounded-3xl border border-border bg-white px-4 py-4 text-left transition-colors hover:bg-surface/50"
-                >
-                  <div>
-                    <p className="text-sm font-semibold text-primary">高级配置</p>
-
-                  </div>
-                  {isAdvancedConfigOpen ? (
-                    <ChevronUp className="w-4 h-4 text-zinc-400" />
-                  ) : (
-                    <ChevronDown className="w-4 h-4 text-zinc-400" />
-                  )}
-                </button>
-
-                {isAdvancedConfigOpen && (
-                  <div className="space-y-4 rounded-3xl border border-border bg-surface/30 p-4">
-                    <ConfigField label="请求超时（毫秒）">
-                      <input
-                        type="number"
-                        min={1000}
-                        step={1000}
-                        value={llmConfig.timeoutMs}
-                        onChange={(event) =>
-                          onUpdateLLMConfig({
-                            ...llmConfig,
-                            timeoutMs: Math.max(0, Number.parseInt(event.target.value || '0', 10) || 0),
-                          })
-                        }
-                        placeholder="20000"
-                        className="w-full rounded-2xl border border-border bg-white px-4 py-3 text-sm text-primary"
-                      />
-                    </ConfigField>
-
-                    <ConfigField label="截图分析提示词">
-                      <textarea
-                        ref={capturePromptRef}
-                        value={llmConfig.capturePrompt}
-                        onChange={(event) => {
-                          rememberCapturePromptSelection(event.currentTarget);
-                          onUpdateLLMConfig({ ...llmConfig, capturePrompt: event.currentTarget.value });
-                        }}
-                        onSelect={(event) => rememberCapturePromptSelection(event.currentTarget)}
-                        rows={8}
-                        className="w-full rounded-2xl border border-border bg-white px-4 py-3 text-sm leading-6 text-primary"
-                      />
-                    </ConfigField>
-
-                    <div className="flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() => onUpdateLLMConfig({ ...llmConfig, capturePrompt: DEFAULT_CAPTURE_PROMPT })}
-                        disabled={llmConfig.capturePrompt === DEFAULT_CAPTURE_PROMPT}
-                        className="inline-flex items-center justify-center rounded-2xl border border-border bg-white px-4 py-2.5 text-sm font-medium text-primary transition-colors disabled:cursor-not-allowed disabled:text-zinc-400"
-                      >
-                        恢复默认提示词
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            </div>
-
-
-              </div>
-            </details>
+            {isAndroidNative && <AccessibilityRecoverySetup onOpenAccessibilitySettings={props.onOpenAccessibilitySettings} />}
+            <ModelSettings llmConfig={props.llmConfig} onUpdateLLMConfig={props.onUpdateLLMConfig} onTestModelConfig={props.onTestModelConfig} />
           </SettingsPanel>
-          <SettingsPanel id="automatic" title="自动识别" value={autoBookkeepingSettings.paymentAutoCapture ? '已开启' : '已关闭'} open={activeSection === 'automatic'} onToggle={toggleSection}>
-              <div className="mt-4 flex items-center justify-between gap-3 rounded-3xl border border-border bg-surface/40 px-4 py-3">
-                <div className="min-w-0">
-                  <p id="payment-auto-capture-label" className="text-sm font-semibold text-primary">自动识别</p>
-
-                </div>
-                <button
-                  type="button"
-                  role="switch"
-                  aria-checked={autoBookkeepingSettings.paymentAutoCapture}
-                  aria-labelledby="payment-auto-capture-label"
-                  onClick={handleTogglePaymentAutoCapture}
-                  disabled={isUpdatingPaymentAutoCapture || !isAndroidNative}
-                  className={`relative inline-flex h-7 w-12 flex-shrink-0 items-center rounded-full transition-colors disabled:cursor-not-allowed disabled:opacity-50 ${
-                    autoBookkeepingSettings.paymentAutoCapture ? 'bg-primary' : 'bg-zinc-200'
-                  }`}
-                >
-                  <span
-                    className={`inline-block h-5 w-5 rounded-full bg-white shadow transition-transform ${
-                      autoBookkeepingSettings.paymentAutoCapture ? 'translate-x-6' : 'translate-x-1'
-                    }`}
-                  />
-                </button>
-              </div>
-
-
-              {rememberedPages.length > 0 && (
-                <details className="mt-4 rounded-2xl border border-border">
-                  <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-primary">已记住页面 · {rememberedPages.length}</summary>
-                <ul className="divide-y divide-zinc-100 border-t border-border bg-white">
-                  {rememberedPages.map((page) => (
-                    <li key={page.key} className="flex items-center justify-between gap-3 px-4 py-3">
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-primary">{page.appLabel}</p>
-                        {page.activityName && (
-                          <p className="truncate text-xs text-secondary">{page.activityName.split('.').pop()}</p>
-                        )}
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveRememberedPage(page.key)}
-                        disabled={Boolean(removingPageKeys[page.key])}
-                        aria-label={`移除 ${page.appLabel}`}
-                        className="inline-flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-2xl text-secondary transition-colors hover:bg-zinc-100 hover:text-primary disabled:cursor-not-allowed disabled:opacity-50"
-                      >
-                        <Trash2 className="h-4 w-4" />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-                </details>
-              )}
-
-
+          <SettingsPanel id="automatic" title="自动识别" value={props.autoBookkeepingSettings.paymentAutoCapture ? '已开启' : '已关闭'} open={activeSection === 'automatic'} onToggle={toggleSection}>
+            <AutoBookkeepingSettings settings={props.autoBookkeepingSettings} isAndroidNative={isAndroidNative} onTogglePaymentAutoCapture={props.onTogglePaymentAutoCapture} onRemoveRememberedPage={props.onRemoveRememberedPage} />
           </SettingsPanel>
-          <SettingsPanel id="logs" title="识别记录" value={String(captureLogs.length)} open={activeSection === 'logs'} onToggle={toggleSection}>
-            <CaptureLogs
-              logs={captureLogs}
-              transactions={transactions}
-              categories={categories}
-              lastError={autoBookkeepingSettings.lastError}
-              onRetryCaptureLog={onRetryCaptureLog}
+          <SettingsPanel id="logs" title="识别记录" value={String(props.captureLogs.length)} open={activeSection === 'logs'} onToggle={toggleSection}>
+            <CaptureLogs logs={props.captureLogs} transactions={props.transactions} categories={props.categories} lastError={props.autoBookkeepingSettings.lastError} onRetryCaptureLog={props.onRetryCaptureLog} />
+          </SettingsPanel>
+        </div>
+      </section>
+
+      <section>
+        <SectionHeader title="账户与数据" />
+        <div className="overflow-hidden rounded-3xl border border-border bg-white divide-y divide-border">
+          {isAndroidNative && <SettingsPanel id="account" title="云端账户" open={activeSection === 'account'} onToggle={toggleSection}><CloudSyncSettings /></SettingsPanel>}
+          <SettingsPanel id="backup" title="备份与恢复" open={activeSection === 'backup'} onToggle={toggleSection}>
+            <BackupSettings
+              transactions={props.transactions}
+              categories={props.categories}
+              recurringProfiles={props.recurringProfiles}
+              assetHoldings={props.assetHoldings}
+              assetRecurringPlans={props.assetRecurringPlans}
+              assetPerformanceHistory={props.assetPerformanceHistory}
+              assetTradeRecords={props.assetTradeRecords}
+              onImport={props.onImport}
             />
           </SettingsPanel>
         </div>
       </section>
-      <section>
-        <SectionHeader title="账户与数据" />
-        <div className="overflow-hidden rounded-3xl border border-border bg-white divide-y divide-border">
-          {isAndroidNative && <SettingsPanel id="account" title="云端账户" open={activeSection === 'account'} onToggle={toggleSection}><CloudAccount embedded /></SettingsPanel>}
-          <SettingsPanel id="backup" title="备份与恢复" open={activeSection === 'backup'} onToggle={toggleSection}>
-      <section>
-        <div className="grid gap-4">
-          <button
-            onClick={handleExport}
-            className="flex items-center justify-between rounded-[28px] border border-border bg-white px-5 py-5 text-left shadow-sm transition-colors hover:bg-surface/40"
-          >
-            <div className="flex items-center gap-4">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-surface text-primary">
-                <Download className="w-5 h-5" />
-              </div>
-              <div>
-                <p className="text-base font-semibold text-primary">导出备份</p>
-              </div>
-            </div>
-            <ChevronRight className="w-5 h-5 text-zinc-300" />
-          </button>
 
-          <div className="rounded-[28px] border border-border bg-white p-5 shadow-sm">
-            <div className="flex items-center gap-4">
-              <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-surface text-primary">
-                <Upload className="w-5 h-5" />
-              </div>
-              <p className="text-base font-semibold text-primary">导入备份</p>
-            </div>
-
-            <div className="mt-5 flex gap-3 rounded-2xl bg-surface p-1">
-              <button
-                onClick={() => setImportMode('append')}
-                className={`flex-1 rounded-xl px-4 py-2.5 text-sm font-medium transition-colors ${
-                  importMode === 'append' ? 'bg-white text-primary shadow-sm' : 'text-secondary'
-                }`}
-              >
-                追加模式
-              </button>
-              <button
-                onClick={() => setImportMode('overwrite')}
-                className={`flex-1 rounded-xl px-4 py-2.5 text-sm font-medium transition-colors ${
-                  importMode === 'overwrite' ? 'bg-danger text-white shadow-sm' : 'text-secondary'
-                }`}
-              >
-                覆盖模式
-              </button>
-            </div>
-
-            <input type="file" ref={fileInputRef} accept=".json,application/json" onChange={processImport} className="hidden" />
-            <button
-              onClick={() => fileInputRef.current?.click()}
-              className="mt-4 w-full rounded-2xl bg-primary py-3 text-sm font-semibold text-white transition-colors hover:bg-zinc-800"
-            >
-              选择 JSON 文件
-            </button>
-          </div>
-        </div>
-      </section>
-
-
-          </SettingsPanel>
-        </div>
-      </section>
       <section>
         <SectionHeader title="通用" />
         <div className="overflow-hidden rounded-3xl border border-border bg-white divide-y divide-border">
           <SettingsPanel id="preferences" title="统计与行情" open={activeSection === 'preferences'} onToggle={toggleSection}>
-            <div className="space-y-5">
-      <section>
-        <SectionHeader title="基金数据源" />
-        <div className="overflow-hidden rounded-[28px] border border-border bg-white shadow-sm divide-y divide-border">
-          {FUND_QUOTE_SOURCES.map((source) => {
-            const check = fundSourceChecks[source.id];
-            const isSelected = appSettings.fundQuoteSource === source.id;
-            const isTesting = check?.status === 'testing';
-            const statusLabel = isTesting
-              ? '检测中'
-              : check?.status === 'available'
-                ? '可用'
-                : check?.status === 'unavailable'
-                  ? '不可用'
-                  : isSelected
-                    ? '使用中'
-                    : '未检测';
-            const statusClass =
-              check?.status === 'available'
-                ? 'bg-emerald-50 text-emerald-700'
-                : check?.status === 'unavailable'
-                  ? 'bg-amber-50 text-amber-700'
-                  : 'bg-surface text-secondary';
-
-            return (
-              <button
-                key={source.id}
-                type="button"
-                onClick={() => void handleSelectFundQuoteSource(source.id)}
-                disabled={isTesting}
-                aria-pressed={isSelected}
-                className={`flex w-full items-center gap-4 px-5 py-5 text-left transition-[background-color,transform] duration-150 active:scale-[0.99] motion-reduce:transition-none ${
-                  isSelected ? 'bg-zinc-50/80' : 'hover:bg-surface/40'
-                }`}
-              >
-                <p className="min-w-0 flex-1 text-base font-semibold text-primary">{source.name}</p>
-                <span className={`inline-flex min-w-[4.5rem] items-center justify-center gap-1.5 rounded-full px-3 py-2 text-xs font-semibold ${statusClass}`}>
-                  {isTesting ? (
-                    <RefreshCcw className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
-                  ) : check?.status === 'available' ? (
-                    <CheckCircle2 className="h-3.5 w-3.5" />
-                  ) : check?.status === 'unavailable' ? (
-                    <CircleAlert className="h-3.5 w-3.5" />
-                  ) : null}
-                  {statusLabel}
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      </section>
-
-      <section>
-        <SectionHeader title="资产统计" />
-        <div className="flex items-center justify-between rounded-[28px] border border-border bg-white px-5 py-5 shadow-sm">
-          <div className="flex items-center gap-4">
-            <div className="flex h-11 w-11 items-center justify-center rounded-2xl bg-surface text-primary">
-              <Clock3 className="h-5 w-5" />
-            </div>
-            <div>
-              <p className="text-base font-semibold text-primary">日均支出周期</p>
-            </div>
-          </div>
-          <select
-            aria-label="日均支出统计周期"
-            value={appSettings.expenseAverageMonths}
-            onChange={(event) =>
-              onUpdateAppSettings({
-                ...appSettings,
-                expenseAverageMonths: Number(event.target.value),
-              })
-            }
-            className="rounded-2xl border border-border bg-surface px-4 py-2.5 text-sm font-semibold text-primary outline-none"
-          >
-            {Array.from({ length: 12 }, (_, index) => index + 1).map((months) => (
-              <option key={months} value={months}>
-                {months === 12 ? '1年' : `${months}个月`}
-              </option>
-            ))}
-          </select>
-        </div>
-      </section>
-
-
-            </div>
+            <PreferencesSettings appSettings={props.appSettings} onUpdateAppSettings={props.onUpdateAppSettings} onTestFundQuoteSource={props.onTestFundQuoteSource} />
           </SettingsPanel>
-          {isAndroidNative && <button type="button" onClick={requestUpdateCheck} className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left">
-            <span className="text-sm font-semibold text-primary">检查更新</span><ChevronRight className="h-4 w-4 text-secondary" />
-          </button>}
+          {isAndroidNative && <UpdateSettings />}
         </div>
       </section>
     </div>
   );
 };
-
-const SettingsPanel = ({ id, title, value, open, onToggle, children }: {
-  id: string; title: string; value?: string; open: boolean;
-  onToggle: (id: string) => void; children: React.ReactNode;
-}) => (
-  <div>
-    <button type="button" aria-expanded={open} aria-controls={`settings-${id}`} onClick={() => onToggle(id)} className="flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition-colors hover:bg-surface/40">
-      <span className="text-sm font-semibold text-primary">{title}</span>
-      <span className="flex items-center gap-2 text-xs text-secondary">{value}{open ? <ChevronDown className="h-4 w-4" /> : <ChevronRight className="h-4 w-4" />}</span>
-    </button>
-    {open && <div id={`settings-${id}`} className="space-y-4 border-t border-border px-4 py-4">{children}</div>}
-  </div>
-);
-
-const SectionHeader = ({
-  title,
-  meta,
-  action,
-}: {
-  title: string;
-  meta?: string;
-  action?: React.ReactNode;
-}) => (
-  <div className="mb-4 flex items-center justify-between gap-4 px-1">
-    <div className="flex items-center gap-3">
-      <h3 className="text-sm font-bold uppercase tracking-wider text-secondary">{title}</h3>
-      {meta && <span className="rounded-full bg-surface px-2.5 py-1 text-[11px] font-medium text-zinc-500">{meta}</span>}
-    </div>
-    {action}
-  </div>
-);
-
-const InlineBadge = ({
-  children,
-  tone = 'neutral',
-}: {
-  children: React.ReactNode;
-  tone?: 'neutral' | 'success' | 'warning';
-}) => {
-  const toneClass =
-    tone === 'success'
-      ? 'border-emerald-100 bg-emerald-50 text-emerald-700'
-      : tone === 'warning'
-        ? 'border-amber-100 bg-amber-50 text-amber-700'
-        : 'border-border bg-surface text-secondary';
-
-  return <span className={`rounded-full border px-3 py-1.5 text-xs font-medium ${toneClass}`}>{children}</span>;
-};
-
-const ConfigField = ({ label, children }: { label: string; children: React.ReactNode }) => (
-  <label className="block">
-    <span className="mb-2 block text-xs font-semibold uppercase tracking-wider text-secondary">{label}</span>
-    {children}
-  </label>
-);
-
-const LogMeta = ({ label, value }: { label: string; value: string }) => (
-  <div className="rounded-2xl border border-border bg-white p-4">
-    <p className="text-xs font-semibold text-secondary uppercase tracking-wider">{label}</p>
-    <p className="text-sm text-primary mt-2 break-words">{value}</p>
-  </div>
-);
-
-const LogPanel = ({ title, content }: { title: string; content: string }) => (
-  <div>
-    <p className="text-xs font-semibold text-secondary uppercase tracking-wider mb-2">{title}</p>
-    <pre className="rounded-2xl border border-border bg-white p-4 text-xs text-primary whitespace-pre-wrap break-all overflow-x-auto">
-      {content}
-    </pre>
-  </div>
-);
 
 export default Settings;

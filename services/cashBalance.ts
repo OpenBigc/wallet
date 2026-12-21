@@ -1,5 +1,6 @@
 import { AssetCurrency, AssetTradeRecord, CashBalanceSetting, Transaction } from '../types';
 import { getAssetCurrency } from './assetEngine';
+import { getAssetTradeCashImpact } from './assetTransactions';
 import { getExternalBills } from './externalBills';
 
 const timestamp = (value: unknown) =>
@@ -32,8 +33,7 @@ export const calculateCashBalance = (
   const trades = new Map(assetTradeRecords.map(trade => [trade.id, trade]));
   for (const trade of trades.values()) {
     if (!trade.cashVoided && hasSettledAmount(trade) && timestamp(trade.settledAt || trade.createdAt) > cutoff) {
-      const amount = getAssetTradeCashAmount(trade);
-      balance[getAssetCurrency(trade)] += trade.tradeType === 'sell' ? amount : -amount;
+      balance[getAssetCurrency(trade)] += getAssetTradeCashImpact(trade);
     }
   }
 

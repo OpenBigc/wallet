@@ -6,10 +6,50 @@ type Value = Record<string, any>;
 type Row = {kind: Change['kind']; id:string; value:Value|null; revision:number};
 const keyOf = (kind:string,id:string) => kind + '/' + id;
 
+export async function pullWallet(db: DB, userId: string, secrets: ReturnType<typeof vault>, cursor: number, epoch?: number, limit = 500) {
+  const result = await db.query(
+    `WITH wallet AS MATERIALIZED (
+       SELECT user_id,epoch,revision FROM wallets WHERE user_id=$1
+     )
+     SELECT wallet.epoch,wallet.revision AS wallet_revision,records.kind,records.id,records.value,records.revision
+     FROM wallet
+     LEFT JOIN LATERAL (
+       SELECT kind,id,value,revision FROM records
+       WHERE user_id=wallet.user_id AND revision>$2 AND revision<=wallet.revision
+       ORDER BY revision LIMIT $3
+     ) records ON true
+     ORDER BY records.revision`,
+    [userId, cursor, limit + 1],
+  );
+  const state = result.rows[0];
+  if (!state) throw new HttpError(404, '账户不存在');
+  const currentEpoch = Number(state.epoch);
+  if (epoch !== undefined && epoch !== currentEpoch) {
+    throw new HttpError(409, '云端账本已恢复', {code:'EPOCH_CHANGED',epoch:currentEpoch});
+  }
+  const rows: Row[] = result.rows.filter(row => row.kind !== null).map(row => ({
+    kind: row.kind,
+    id: row.id,
+    value: row.kind === 'llmConfig' && row.value ? secrets.open(row.value.encrypted) : row.value,
+    revision: Number(row.revision),
+  }));
+  const hasMore = rows.length > limit;
+  const changes = rows.slice(0, limit);
+  const walletRevision = Number(state.wallet_revision);
+  return {
+    epoch: currentEpoch,
+    revision: walletRevision,
+    changes,
+    nextCursor: hasMore ? changes.at(-1)!.revision : walletRevision,
+    hasMore,
+  };
+}
+
 export class Wallet {
   private constructor(
     private db:DB, readonly userId:string, public epoch:number, public revision:number,
     private rows:Map<string,Row>, private secrets:ReturnType<typeof vault>,
+    private pending = new Map<string,{row:Row;value:string|null}>(),
   ) {}
   static async load(db:DB,userId:string,secrets:ReturnType<typeof vault>) {
     const state = (await db.query('SELECT epoch,revision FROM wallets WHERE user_id=$1 FOR UPDATE',[userId])).rows[0];
@@ -31,11 +71,26 @@ export class Wallet {
     const row = {...change,revision:++this.revision};
     this.rows.set(keyOf(change.kind,change.id),row);
     const value = change.kind === 'llmConfig' && change.value ? {encrypted:this.secrets.seal(change.value)} : change.value;
+    this.pending.set(keyOf(change.kind,change.id), {
+      row,
+      value: value === null ? null : JSON.stringify(value),
+    });
+  }
+  private async flush() {
+    if (this.pending.size === 0) return;
+    const rows = [...this.pending.values()];
     await this.db.query(
-      'INSERT INTO records(user_id,kind,id,value,revision) VALUES($1,$2,$3,$4,$5) ON CONFLICT(user_id,kind,id) DO UPDATE SET value=EXCLUDED.value,revision=EXCLUDED.revision',
-      [this.userId,change.kind,change.id,value === null ? null : JSON.stringify(value),this.revision]);
+      `INSERT INTO records(user_id,kind,id,value,revision)
+       SELECT $1,kind,id,value::jsonb,revision
+       FROM unnest($2::text[],$3::text[],$4::text[],$5::bigint[]) AS changes(kind,id,value,revision)
+       ON CONFLICT(user_id,kind,id) DO UPDATE SET value=EXCLUDED.value,revision=EXCLUDED.revision`,
+      [this.userId, rows.map(({row}) => row.kind), rows.map(({row}) => row.id),
+        rows.map(({value}) => value), rows.map(({row}) => row.revision)],
+    );
+    this.pending.clear();
   }
   async save() {
+    await this.flush();
     await this.db.query('UPDATE wallets SET epoch=$2,revision=$3 WHERE user_id=$1',[this.userId,this.epoch,this.revision]);
   }
   async backup(reason:string) {

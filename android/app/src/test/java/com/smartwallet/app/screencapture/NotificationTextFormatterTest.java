@@ -9,7 +9,7 @@ public class NotificationTextFormatterTest {
 
     @Test
     public void buildAlertCopyMatchesProductSemantics() {
-        assertEquals("截图已完成", NotificationTextFormatter.buildProcessingTitle());
+        assertEquals("正在识别", NotificationTextFormatter.buildProcessingTitle());
         assertEquals("正在识别", NotificationTextFormatter.buildProcessingText());
         assertEquals("识别完成", NotificationTextFormatter.buildSuccessTitle());
         assertEquals("识别失败", NotificationTextFormatter.buildFailureTitle());

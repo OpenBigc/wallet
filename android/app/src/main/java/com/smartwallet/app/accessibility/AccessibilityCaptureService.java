@@ -21,6 +21,7 @@ import com.smartwallet.app.R;
 import com.smartwallet.app.ScreenCaptureBookkeepingPlugin;
 import com.smartwallet.app.data.WalletRepository;
 import com.smartwallet.app.screencapture.CaptureProcessingEngine;
+import com.smartwallet.app.screencapture.CaptureTaskCoordinator;
 import com.smartwallet.app.screencapture.NotificationHelper;
 import java.io.ByteArrayOutputStream;
 import java.lang.ref.WeakReference;
@@ -57,7 +58,8 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
 
     private final AtomicBoolean captureInProgress = new AtomicBoolean(false);
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
-    private final AutoCaptureGate autoCaptureGate = new AutoCaptureGate();
+    // 服务重建后仍保留近期指纹，不落盘保存页面信息。
+    private static final AutoCaptureGate autoCaptureGate = new AutoCaptureGate();
     private volatile String pendingScreenshotReason = "delayed-after-notification";
     private volatile boolean pendingCaptureManual = true;
     private final Runnable delayedScreenshotRunnable = () -> takeScreenshotNow(pendingScreenshotReason);
@@ -169,6 +171,7 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
             .getAutoBookkeepingSettings()
             .optBoolean(SETTING_PAYMENT_AUTO_CAPTURE, true);
         RememberedPageStore.load(this);
+        recoverInterruptedCaptureLogs();
         appFilter = new ForegroundAppFilter(this);
         rememberPagePrompt = new RememberPagePrompt(this);
         Log.i(TAG, "Accessibility capture service connected as foreground");
@@ -223,6 +226,9 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
         if (captureExecutor != null) {
             captureExecutor.shutdownNow();
             captureExecutor = null;
+        }
+        if (captureInProgress.getAndSet(false)) {
+            CaptureTaskCoordinator.getInstance().releaseCapture();
         }
         mainHandler.removeCallbacks(delayedScreenshotRunnable);
         mainHandler.removeCallbacks(pageCheckRunnable);
@@ -349,17 +355,6 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
         safePut(info, "hasDoneAction", texts.stream().anyMatch(PaymentPageDetector::isDoneAction));
         safePut(info, "hasAmount", PaymentPageDetector.hasAmount(texts));
         safePut(info, "gate", autoCaptureGate.currentState(PaymentPageDetector.fingerprint(pkg, texts), System.currentTimeMillis()));
-        org.json.JSONArray visible = new org.json.JSONArray();
-        int remaining = 8192;
-        for (String text : texts) {
-            if (remaining == 0) break;
-            int length = Math.min(remaining, text.length());
-            visible.put(text.substring(0, length));
-            remaining -= length;
-            if (length < text.length()) safePut(info, "truncated", true);
-        }
-        if (visible.length() < texts.size()) safePut(info, "truncated", true);
-        safePut(info, "visibleTexts", visible);
         if (!paymentAutoCaptureEnabled || !candidate || !supported || remembered || payment) return null;
         return new PageSnapshot(pkg, activity, structure, label);
     }
@@ -434,6 +429,12 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
 
     private void startCapture(boolean manual) {
         if (!captureInProgress.compareAndSet(false, true)) {
+            if (manual) updateFailure(this, "已有识别任务正在处理");
+            return;
+        }
+        if (!CaptureTaskCoordinator.getInstance().tryAcquireCapture()) {
+            captureInProgress.set(false);
+            if (manual) updateFailure(this, "已有识别任务正在处理");
             return;
         }
 
@@ -478,7 +479,12 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
                         updateFailure(AccessibilityCaptureService.this, "截图服务不可用，请稍后重试");
                         return;
                     }
-                    executor.execute(() -> handleScreenshotSuccess(screenshotResult, snapshot, rule, page));
+                    try {
+                        executor.execute(() -> handleScreenshotSuccess(screenshotResult, snapshot, rule, page));
+                    } catch (RuntimeException exception) {
+                        finishCapture();
+                        updateFailure(AccessibilityCaptureService.this, "截图服务不可用，请稍后重试");
+                    }
                 }
 
                 @Override
@@ -489,7 +495,12 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
                         updateFailure(AccessibilityCaptureService.this, resolveScreenshotError(errorCode));
                         return;
                     }
-                    executor.execute(() -> handleScreenshotFailure(errorCode, rule, page));
+                    try {
+                        executor.execute(() -> handleScreenshotFailure(errorCode, rule, page));
+                    } catch (RuntimeException exception) {
+                        finishCapture();
+                        updateFailure(AccessibilityCaptureService.this, resolveScreenshotError(errorCode));
+                    }
                 }
             }
         );
@@ -526,8 +537,29 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
 
     private void finishCapture() {
         captureInProgress.set(false);
+        CaptureTaskCoordinator.getInstance().releaseCapture();
         mainHandler.removeCallbacks(delayedScreenshotRunnable);
         syncReadyNotification(this);
+    }
+
+    private void recoverInterruptedCaptureLogs() {
+        if (CaptureTaskCoordinator.getInstance().isActive()) return;
+        WalletRepository repository = WalletRepository.getInstance(this);
+        org.json.JSONArray logs = repository.getCaptureLogs();
+        boolean recovered = false;
+        for (int index = 0; index < logs.length(); index++) {
+            JSONObject log = logs.optJSONObject(index);
+            if (log == null || !"processing".equals(log.optString("status"))) continue;
+            safePut(log, "status", "failed");
+            safePut(log, "failureStage", "service_restart");
+            safePut(log, "failureReason", "识别中断，可重试");
+            safePut(log, "summary", "识别中断，可重试");
+            repository.upsertCaptureLog(log);
+            recovered = true;
+        }
+        if (recovered) {
+            NotificationHelper.showCaptureFailure(this, "识别中断，可重试");
+        }
     }
 
     private void persistCapabilityStatus(String lastError) {

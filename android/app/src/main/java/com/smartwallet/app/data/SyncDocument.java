@@ -7,7 +7,7 @@ import org.json.*;
 public final class SyncDocument {
     public static final String[] KINDS = {"transactions","categories","recurringProfiles","assetHoldings",
         "assetRecurringPlans","assetPerformanceHistory","assetTradeRecords","captureLogs","appSettings","llmConfig"};
-    public static final String[] LOCAL = {"assetQuoteCache","autoBookkeepingSettings"};
+    public static final String[] LOCAL = {"assetQuoteCache","autoBookkeepingSettings","portfolioJournal"};
     public static JSONObject copy(JSONObject value) {
         try { return new JSONObject(value.toString()); } catch(Exception e) { throw new IllegalArgumentException(e); }
     }

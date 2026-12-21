@@ -1,6 +1,7 @@
 package com.smartwallet.app.screencapture;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 import org.json.JSONObject;
@@ -9,15 +10,18 @@ import org.junit.Test;
 public class CaptureLogFactoryTest {
 
     @Test
-    public void preservesTriggerAndManualSnapshotOnFailures() throws Exception {
+    public void preservesTriggerButDoesNotPersistManualPageSnapshotOnFailures() throws Exception {
         CaptureLogFactory factory = new CaptureLogFactory();
-        JSONObject page = new JSONObject().put("packageName", "test.app");
+        JSONObject page = new JSONObject().put("packageName", "test.app").put("visibleTexts", new org.json.JSONArray().put("隐私内容"));
         JSONObject manual = factory.createFailureLog("pre_capture", "失败", "", "", page);
         assertEquals("manual", manual.getString("triggerType"));
-        assertEquals("test.app", manual.getJSONObject("pageInfo").getString("packageName"));
+        assertFalse(manual.has("pageInfo"));
+        assertFalse(manual.toString().contains("隐私内容"));
+        JSONObject pending = factory.createPendingLog("", "", page);
+        assertFalse(pending.has("pageInfo"));
         for (String rule : new String[]{"payment-page", "remembered-page"}) {
-            JSONObject pending = factory.createPendingLog("", rule, null);
-            JSONObject failed = factory.createUnexpectedFailureLog(pending, "失败");
+            JSONObject automaticPending = factory.createPendingLog("", rule, null);
+            JSONObject failed = factory.createUnexpectedFailureLog(automaticPending, "失败");
             assertEquals("automatic", failed.getString("triggerType"));
             assertEquals(rule, failed.getString("triggerRule"));
             assertTrue(!failed.has("pageInfo"));

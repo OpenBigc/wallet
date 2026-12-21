@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { transaction } from './db.js';
 import { vault,token,hash } from './crypto.js';
 import { pushSchema,validateBackup,HttpError } from './protocol.js';
-import { Wallet } from './sync.js';
+import { Wallet, pullWallet } from './sync.js';
 import { createUsdCnyRateProvider } from './exchangeRate.js';
 import { registerAppUpdates } from './appUpdates.js';
 import { registerBills } from './bills.js';
@@ -107,9 +107,7 @@ export function buildApp(pool:pg.Pool,masterKey:string) {
     const session=await authenticate(req.headers.authorization);
     const data=z.object({cursor:z.coerce.number().int().nonnegative().default(0),epoch:z.coerce.number().int().positive().optional()}).strict().parse(req.query);
     return transaction(pool,session.user_id,async db=>{
-      const wallet=await Wallet.load(db,session.user_id,secrets);
-      if(data.epoch!==undefined) wallet.assertEpoch(data.epoch);
-      return {...wallet.pull(data.cursor), supportsCaptureLogs:true};
+      return {...await pullWallet(db,session.user_id,secrets,data.cursor,data.epoch), supportsCaptureLogs:true};
     });
   });
   app.post('/api/v1/backup/restore',async req=>{

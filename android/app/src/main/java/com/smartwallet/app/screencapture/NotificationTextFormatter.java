@@ -8,7 +8,7 @@ final class NotificationTextFormatter {
     private NotificationTextFormatter() {}
 
     static String buildProcessingTitle() {
-        return "截图已完成";
+        return "正在识别";
     }
 
     static String buildProcessingText() {
