@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { DEFAULT_CAPTURE_PROMPT, loadWebSnapshot, normalizeSnapshot } from './walletStore';
+import { DEFAULT_CAPTURE_PROMPT, loadWebSnapshot, normalizeSnapshot, saveWebSnapshot } from './walletStore';
 
 describe('本机旧账本读取', () => {
   afterEach(() => { vi.unstubAllGlobals(); });
@@ -13,6 +13,53 @@ describe('本机旧账本读取', () => {
   it('从未保存时允许初始化', () => {
     vi.stubGlobal('localStorage', { getItem: () => null });
     expect(loadWebSnapshot().transactions).toEqual([]);
+  });
+
+  it('将完整快照作为单一提交点并从暂存记录恢复', () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    });
+    const original = loadWebSnapshot();
+    original.transactions = [{ id: 'before', amount: 10, categoryId: 'food', date: '2026-12-20', type: 'expense', note: '', createdBy: 'manual' }];
+    saveWebSnapshot(original);
+    expect(loadWebSnapshot().transactions).toEqual(original.transactions);
+    const staged = JSON.parse(values.get('smartwallet_snapshot_v2')!);
+    staged.values.smartwallet_transactions = [{ ...original.transactions[0], id: 'after' }];
+    values.set('smartwallet_snapshot_v2_pending', JSON.stringify(staged));
+    values.delete('smartwallet_snapshot_v2');
+    expect(loadWebSnapshot().transactions[0].id).toBe('after');
+  });
+
+  it('结构不完整的快照不替换已提交账本', () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    });
+    const snapshot = loadWebSnapshot();
+    snapshot.transactions = [{ id: 'safe', amount: 12, categoryId: 'food', date: '2026-12-20', type: 'expense', note: '', createdBy: 'manual' }];
+    saveWebSnapshot(snapshot);
+    values.set('smartwallet_snapshot_v2_pending', values.get('smartwallet_snapshot_v2')!);
+    values.set('smartwallet_snapshot_v2', JSON.stringify({ version: 2, values: { smartwallet_transactions: [] } }));
+    expect(loadWebSnapshot().transactions[0].id).toBe('safe');
+  });
+
+  it('部分暂存快照回退到完整已提交快照', () => {
+    const values = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (key: string) => values.get(key) ?? null,
+      setItem: (key: string, value: string) => values.set(key, value),
+      removeItem: (key: string) => values.delete(key),
+    });
+    const snapshot = loadWebSnapshot();
+    snapshot.transactions = [{ id: 'safe', amount: 12, categoryId: 'food', date: '2026-12-20', type: 'expense', note: '', createdBy: 'manual' }];
+    saveWebSnapshot(snapshot);
+    values.set('smartwallet_snapshot_v2_pending', JSON.stringify({ version: 2, values: { smartwallet_transactions: [] } }));
+    expect(loadWebSnapshot().transactions[0].id).toBe('safe');
   });
 });
 

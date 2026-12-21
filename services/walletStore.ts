@@ -395,6 +395,17 @@ const parseStoredValue = <T>(key: string, fallback: T): T => {
 };
 
 export const loadWebSnapshot = (): WalletSnapshot => {
+  const pendingEnvelope = localStorage.getItem(SNAPSHOT_PENDING_KEY);
+  const committedEnvelope = localStorage.getItem(SNAPSHOT_KEY);
+  let values: Record<string, unknown> | null = null;
+  if (pendingEnvelope) {
+    try { values = parseSnapshotEnvelope(pendingEnvelope); } catch { /* Preserve a valid committed snapshot when staging was interrupted. */ }
+  }
+  if (!values && committedEnvelope) values = parseSnapshotEnvelope(committedEnvelope);
+  if (values) {
+    return normalizeSnapshot(Object.fromEntries(Object.entries(STORAGE_KEYS).map(([field, key]) => [field, values![key]])) as Partial<WalletSnapshot>);
+  }
+  if (pendingEnvelope || committedEnvelope) throw new Error('本地数据格式异常：snapshot');
   const snapshot = buildDefaultSnapshot();
   const storedCategories = parseStoredValue<Category[]>(STORAGE_KEYS.categories, snapshot.categories);
 
@@ -420,22 +431,64 @@ export const loadWebSnapshot = (): WalletSnapshot => {
   };
 };
 
+const SNAPSHOT_KEY = 'smartwallet_snapshot_v2';
+const SNAPSHOT_PENDING_KEY = 'smartwallet_snapshot_v2_pending';
+
+const snapshotToStorage = (snapshot: WalletSnapshot): Record<(typeof STORAGE_KEYS)[keyof typeof STORAGE_KEYS], unknown> => ({
+  [STORAGE_KEYS.transactions]: snapshot.transactions,
+  [STORAGE_KEYS.captureLogs]: snapshot.captureLogs,
+  [STORAGE_KEYS.categories]: snapshot.categories,
+  [STORAGE_KEYS.recurringProfiles]: snapshot.recurringProfiles,
+  [STORAGE_KEYS.assetHoldings]: snapshot.assetHoldings,
+  [STORAGE_KEYS.assetQuoteCache]: snapshot.assetQuoteCache,
+  [STORAGE_KEYS.assetRecurringPlans]: snapshot.assetRecurringPlans,
+  [STORAGE_KEYS.assetPerformanceHistory]: snapshot.assetPerformanceHistory,
+  [STORAGE_KEYS.assetTradeRecords]: snapshot.assetTradeRecords,
+  [STORAGE_KEYS.llmConfig]: snapshot.llmConfig,
+  [STORAGE_KEYS.appSettings]: snapshot.appSettings,
+  [STORAGE_KEYS.autoBookkeepingSettings]: snapshot.autoBookkeepingSettings,
+});
+
+const parseSnapshotEnvelope = (raw: string): Record<string, unknown> => {
+  let parsed: unknown;
+  try { parsed = JSON.parse(raw); } catch { throw new Error('本地数据解析失败：snapshot'); }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('本地数据格式异常：snapshot');
+  const envelope = parsed as { version?: unknown; values?: unknown };
+  if (envelope.version !== 2 || !envelope.values || typeof envelope.values !== 'object' || Array.isArray(envelope.values)) {
+    throw new Error('本地数据格式异常：snapshot');
+  }
+  const values = envelope.values as Record<string, unknown>;
+  for (const [field, key] of Object.entries(STORAGE_KEYS)) {
+    if (!(key in values)) throw new Error(`本地数据格式异常：snapshot.${field}`);
+    const value = values[key];
+    const shouldBeArray = ['transactions', 'captureLogs', 'categories', 'recurringProfiles', 'assetHoldings',
+      'assetQuoteCache', 'assetRecurringPlans', 'assetPerformanceHistory', 'assetTradeRecords'].includes(field);
+    if (shouldBeArray ? !Array.isArray(value) : !value || typeof value !== 'object' || Array.isArray(value) ||
+      (field === 'llmConfig' && (!('apiKey' in value) || typeof value.apiKey !== 'string')) ||
+      (field === 'autoBookkeepingSettings' && typeof (value as Record<string, unknown>).paymentAutoCapture !== 'boolean')) {
+      throw new Error(`本地数据格式异常：snapshot.${field}`);
+    }
+  }
+  return values;
+};
+
 export const saveWebSnapshot = (snapshot: WalletSnapshot) => {
-  localStorage.setItem(STORAGE_KEYS.transactions, JSON.stringify(snapshot.transactions));
-  localStorage.setItem(STORAGE_KEYS.captureLogs, JSON.stringify(snapshot.captureLogs));
-  localStorage.setItem(STORAGE_KEYS.categories, JSON.stringify(snapshot.categories));
-  localStorage.setItem(STORAGE_KEYS.recurringProfiles, JSON.stringify(snapshot.recurringProfiles));
-  localStorage.setItem(STORAGE_KEYS.assetHoldings, JSON.stringify(snapshot.assetHoldings));
-  localStorage.setItem(STORAGE_KEYS.assetQuoteCache, JSON.stringify(snapshot.assetQuoteCache));
-  localStorage.setItem(STORAGE_KEYS.assetRecurringPlans, JSON.stringify(snapshot.assetRecurringPlans));
-  localStorage.setItem(STORAGE_KEYS.assetPerformanceHistory, JSON.stringify(snapshot.assetPerformanceHistory));
-  localStorage.setItem(STORAGE_KEYS.assetTradeRecords, JSON.stringify(snapshot.assetTradeRecords));
-  localStorage.setItem(STORAGE_KEYS.llmConfig, JSON.stringify(snapshot.llmConfig));
-  localStorage.setItem(STORAGE_KEYS.appSettings, JSON.stringify(snapshot.appSettings));
-  localStorage.setItem(STORAGE_KEYS.autoBookkeepingSettings, JSON.stringify(snapshot.autoBookkeepingSettings));
+  const raw = JSON.stringify({ version: 2, values: snapshotToStorage(snapshot) });
+  localStorage.setItem(SNAPSHOT_PENDING_KEY, raw);
+  localStorage.setItem(SNAPSHOT_KEY, raw);
+  localStorage.removeItem(SNAPSHOT_PENDING_KEY);
+  // 维持旧版可读副本，完整快照已提交后再逐项更新兼容键。
+  const legacyValues = snapshotToStorage(snapshot);
+  try {
+    for (const [key, value] of Object.entries(legacyValues)) localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // The committed envelope is authoritative; an exhausted quota must not make a saved ledger appear failed.
+  }
 };
 
 export const hasLegacyWebStorage = () =>
+  localStorage.getItem(SNAPSHOT_KEY) !== null ||
+  localStorage.getItem(SNAPSHOT_PENDING_KEY) !== null ||
   Object.values(STORAGE_KEYS).some((key) => localStorage.getItem(key) !== null);
 
 export const normalizeSnapshot = (snapshot?: Partial<WalletSnapshot> | null): WalletSnapshot => {
@@ -601,7 +654,7 @@ export const syncWebFundQuoteForTradeDate = async (
   tradeDate: string,
   fundQuoteSource: FundQuoteSource,
 ): Promise<AssetQuote | null> => {
-  if (!/^\\d{4}-\\d{2}-\\d{2}$/.test(tradeDate) || !['sina', 'eastmoney'].includes(fundQuoteSource)) return null;
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(tradeDate) || !['sina', 'eastmoney'].includes(fundQuoteSource)) return null;
   const endDate = shiftDateKey(tradeDate, 14);
   const url = fundQuoteSource === 'sina'
     ? `https://stock.finance.sina.com.cn/fundInfo/api/openapi.php/CaihuiFundInfoService.getNav?symbol=${holding.code}&datefrom=${tradeDate}&dateto=${endDate}&page=1&num=100`

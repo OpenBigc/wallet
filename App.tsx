@@ -1,5 +1,4 @@
-import { resolveAssetTradeQuantity } from './services/assetTradeQuantity';
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { LayoutDashboard, PieChart, Plus, BarChart3, Settings as SettingsIcon } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 
@@ -24,11 +23,11 @@ import {
   WalletBackupData,
   WalletSnapshot,
 } from './types';
-import Dashboard from './components/Dashboard';
-import Stats from './components/Stats';
-import Analysis from './components/Analysis';
+const Dashboard = lazy(() => import('./components/Dashboard'));
+const Stats = lazy(() => import('./components/Stats'));
+const Analysis = lazy(() => import('./components/Analysis'));
 import AddTransaction from './components/AddTransaction';
-import Settings from './components/Settings';
+const Settings = lazy(() => import('./components/Settings'));
 import AppUpdate from './components/AppUpdate';
 import {
   addNativeCaptureListener,
@@ -74,20 +73,14 @@ import { getExternalBills } from './services/externalBills';
 import { Cloud, getCloudStatus } from './services/cloudSync';
 import { getNativeAccountId } from './services/nativeScope';
 import {
-  advanceAssetRecurringPlanPastDate,
-  applyAssetRecurringPurchaseWithQuote,
-  canSettleAssetSale,
   buildAssetPositions,
   buildWeeklyPerformanceSnapshot,
   convertAssetPositionsToCny,
   getAssetCurrency,
-  isAssetQuoteConfirmedForDate,
   getLastCompletedWeekEnd,
   getUsdCnyRate,
   hasCompleteWeeklyPerformanceInputs,
   isAssetQuoteCacheCurrent,
-  isDelayedSettlementFund,
-  isLikelyMarketOpenForHolding,
   mergeAssetPerformanceHistory,
   mergeWeeklyAssetQuotes,
   normalizeAssetImportCandidate,
@@ -95,6 +88,7 @@ import {
   summarizeAssetScreenshotChanges,
   toLocalDateKey,
 } from './services/assetEngine';
+import { processAssetRecurringPlans as processAssetRecurringPlansService } from './services/assetSettlement';
 
 const App: React.FC = () => {
   const runningInAndroid = isAndroidNative();
@@ -287,246 +281,30 @@ const App: React.FC = () => {
   );
 
   const processAssetRecurringPlans = useCallback(
-    async (snapshot: WalletSnapshot): Promise<{ snapshot: WalletSnapshot; hasUpdates: boolean }> => {
-      const today = getTodayKey();
-      const holdings = snapshot.assetHoldings.map((holding) => ({ ...holding }));
-      const plans = snapshot.assetRecurringPlans.map((plan) => ({ ...plan }));
-      const tradeRecords = snapshot.assetTradeRecords.map((record) => ({ ...record }));
-      let hasUpdates = false;
-      const fetchHoldingQuote = async (holding: AssetHolding) => {
-        const quotes = runningInAndroid
-          ? await syncNativeAssetQuotes([holding], snapshot.appSettings.fundQuoteSource)
-          : await syncWebAssetQuotes([holding], snapshot.appSettings.fundQuoteSource);
-        return quotes.find((item) => item.assetType === holding.assetType && item.code === holding.code) ?? null;
-      };
-
-      const pendingTradeEntries = tradeRecords
-        .map((record, index) => ({ record, index }))
-        .filter(({ record }) => record.status === 'pending' && !record.cashVoided)
-        .sort((left, right) => new Date(left.record.occurredAt).getTime() - new Date(right.record.occurredAt).getTime());
-
-      for (const { record, index } of pendingTradeEntries) {
-        if ((record.inputMode === 'shares' ? record.shares : record.amount) <= 0) {
-          continue;
-        }
-
-        const holdingIndex = holdings.findIndex((holding) => holding.id === record.holdingId);
-        if (holdingIndex < 0 || holdings[holdingIndex].assetType !== 'fund') {
-          continue;
-        }
-
-        let quote = await fetchHoldingQuote(holdings[holdingIndex]);
-        const tradeDate = record.occurredAt.split('T')[0];
-        if (!isAssetQuoteConfirmedForDate(quote, tradeDate)) {
-          quote = runningInAndroid
-            ? await syncNativeFundQuoteForTradeDate(holdings[holdingIndex], tradeDate, snapshot.appSettings.fundQuoteSource)
-            : await syncWebFundQuoteForTradeDate(holdings[holdingIndex], tradeDate, snapshot.appSettings.fundQuoteSource);
-        }
-        const confirmedPrice = quote?.confirmedPrice && quote.confirmedPrice > 0
-          ? quote.confirmedPrice
-          : quote?.priceSource === 'confirmed'
-            ? quote.price
-            : 0;
-        if (!isAssetQuoteConfirmedForDate(quote, tradeDate) || confirmedPrice <= 0) {
-          continue;
-        }
-
-        const settledAt = new Date().toISOString();
-        const currentHolding = holdings[holdingIndex];
-        const settledQuantity = resolveAssetTradeQuantity(record.inputMode ?? 'amount', record.inputMode === 'shares' ? record.shares : record.amount, confirmedPrice);
-        let settledShares = settledQuantity.shares;
-        let nextShares = currentHolding.shares;
-        let nextCostAmount = currentHolding.costAmount;
-
-        if (!Number.isFinite(settledShares) || settledShares <= 0) {
-          continue;
-        }
-
-        if (record.tradeType === 'sell') {
-          // Keep an oversized sell pending instead of silently settling only part of it.
-          if (!canSettleAssetSale(settledShares, currentHolding.shares)) {
-            continue;
+    (snapshot: WalletSnapshot): Promise<{ snapshot: WalletSnapshot; hasUpdates: boolean }> =>
+      processAssetRecurringPlansService(snapshot, {
+        today: getTodayKey(),
+        normalize: normalizeSnapshot,
+        fetchQuote: async (holding) => {
+          try {
+            const quotes = runningInAndroid
+              ? await syncNativeAssetQuotes([holding], snapshot.appSettings.fundQuoteSource)
+              : await syncWebAssetQuotes([holding], snapshot.appSettings.fundQuoteSource);
+            return quotes.find((item) => item.assetType === holding.assetType && item.code === holding.code) ?? null;
+          } catch {
+            return null;
           }
-          if (settledShares <= 0) {
-            continue;
+        },
+        fetchHistoricalQuote: async (holding, date) => {
+          try {
+            return runningInAndroid
+              ? await syncNativeFundQuoteForTradeDate(holding, date, snapshot.appSettings.fundQuoteSource)
+              : await syncWebFundQuoteForTradeDate(holding, date, snapshot.appSettings.fundQuoteSource);
+          } catch {
+            return null;
           }
-          const averageCost = currentHolding.shares > 0 ? currentHolding.costAmount / currentHolding.shares : 0;
-          nextShares = currentHolding.shares - settledShares;
-          nextCostAmount = nextShares <= 0 ? 0 : Math.max(0, currentHolding.costAmount - averageCost * settledShares);
-        } else {
-          nextShares = currentHolding.shares + settledShares;
-          nextCostAmount = currentHolding.costAmount + settledQuantity.amount;
-        }
-
-        holdings[holdingIndex] = {
-          ...currentHolding,
-          shares: nextShares,
-          costAmount: nextCostAmount,
-          name: quote?.name || currentHolding.name,
-          updatedAt: settledAt,
-        };
-        tradeRecords[index] = {
-          ...record,
-          name: quote?.name || record.name,
-          status: 'completed',
-          shares: settledShares,
-          amount: record.tradeType === 'sell' && settledShares < settledQuantity.shares
-            ? settledShares * confirmedPrice
-            : settledQuantity.amount,
-          price: confirmedPrice,
-          priceSource: 'confirmed',
-          settledAt,
-        };
-        hasUpdates = true;
-      }
-
-      for (const plan of plans) {
-        if (!plan.enabled || plan.amount <= 0) {
-          continue;
-        }
-
-        const holdingIndex = holdings.findIndex((holding) => holding.id === plan.holdingId);
-        if (holdingIndex < 0 || holdings[holdingIndex].assetType !== 'fund') {
-          continue;
-        }
-
-        if (plan.nextDueDate > today) {
-          continue;
-        }
-
-        const currentHolding = holdings[holdingIndex];
-        let quote = await fetchHoldingQuote(currentHolding);
-        const executionDate = plan.nextDueDate <= today ? plan.nextDueDate : '';
-        const holdingForRule = {
-          ...currentHolding,
-          name: quote?.name || currentHolding.name,
-        };
-
-        if (quote && !isLikelyMarketOpenForHolding(today, quote, holdingForRule)) {
-          continue;
-        }
-
-        if (isDelayedSettlementFund(holdingForRule)) {
-          const confirmedPrice = quote?.confirmedPrice && quote.confirmedPrice > 0
-            ? quote.confirmedPrice
-            : quote?.priceSource === 'confirmed'
-              ? quote.price
-              : 0;
-          if (executionDate && !isAssetQuoteConfirmedForDate(quote, executionDate)) {
-            quote = runningInAndroid
-              ? await syncNativeFundQuoteForTradeDate(currentHolding, executionDate, snapshot.appSettings.fundQuoteSource)
-              : await syncWebFundQuoteForTradeDate(currentHolding, executionDate, snapshot.appSettings.fundQuoteSource);
-          }
-          const settledPrice = quote?.confirmedPrice && quote.confirmedPrice > 0
-            ? quote.confirmedPrice
-            : quote?.priceSource === 'confirmed' ? quote.price : 0;
-          const alreadyRecorded = tradeRecords.some(
-            (record) =>
-              record.tradeType === 'recurring' &&
-              record.source === 'recurring' &&
-              record.recurringPlanId === plan.id &&
-              record.occurredAt.startsWith(executionDate),
-          );
-          if (!executionDate || alreadyRecorded) {
-            continue;
-          }
-
-          if (isAssetQuoteConfirmedForDate(quote, executionDate) && settledPrice > 0) {
-            const confirmedPrice = settledPrice;
-            const addedShares = plan.amount / confirmedPrice;
-            holdings[holdingIndex] = {
-              ...holdingForRule,
-              shares: holdingForRule.shares + addedShares,
-              costAmount: holdingForRule.costAmount + plan.amount,
-              updatedAt: new Date().toISOString(),
-            };
-            Object.assign(plan, advanceAssetRecurringPlanPastDate(plan, executionDate));
-            tradeRecords.unshift({
-              id: 'asset-recurring:' + plan.id + ':' + executionDate,
-              holdingId: currentHolding.id,
-              assetType: currentHolding.assetType,
-              code: currentHolding.code,
-              name: quote?.name || currentHolding.name,
-              currency: getAssetCurrency(currentHolding),
-              tradeType: 'recurring',
-              source: 'recurring',
-              status: 'completed',
-              recurringPlanId: plan.id,
-              shares: addedShares,
-              amount: plan.amount,
-              price: confirmedPrice,
-              priceSource: 'confirmed',
-              occurredAt: `${executionDate}T00:00:00.000Z`,
-              createdAt: new Date().toISOString(),
-              settledAt: new Date().toISOString(),
-            });
-          } else {
-            Object.assign(plan, advanceAssetRecurringPlanPastDate(plan, executionDate));
-            tradeRecords.unshift({
-              id: 'asset-recurring:' + plan.id + ':' + executionDate,
-              holdingId: currentHolding.id,
-              assetType: currentHolding.assetType,
-              code: currentHolding.code,
-              name: quote?.name || currentHolding.name,
-              currency: getAssetCurrency(currentHolding),
-              tradeType: 'recurring',
-              source: 'recurring',
-              status: 'pending',
-              recurringPlanId: plan.id,
-              shares: 0,
-              amount: plan.amount,
-              price: 0,
-              occurredAt: `${executionDate}T00:00:00.000Z`,
-              createdAt: new Date().toISOString(),
-            });
-          }
-          hasUpdates = true;
-          continue;
-        }
-
-        const execution = quote ? applyAssetRecurringPurchaseWithQuote(currentHolding, plan, quote, today) : null;
-        if (!execution) {
-          continue;
-        }
-
-        holdings[holdingIndex] = execution.holding;
-        Object.assign(plan, execution.plan);
-        tradeRecords.unshift({
-          id: 'asset-recurring:' + plan.id + ':' + (execution.executionDate ?? today),
-          holdingId: currentHolding.id,
-          assetType: currentHolding.assetType,
-          code: currentHolding.code,
-          name: quote.name || currentHolding.name,
-          currency: getAssetCurrency(currentHolding),
-          tradeType: 'recurring',
-          source: 'recurring',
-          status: 'completed',
-          recurringPlanId: plan.id,
-          shares: execution.addedShares,
-          amount: plan.amount,
-          price: quote.price,
-          priceSource: quote.priceSource,
-          occurredAt: `${execution.executionDate ?? today}T00:00:00.000Z`,
-          createdAt: new Date().toISOString(),
-          settledAt: new Date().toISOString(),
-        });
-        hasUpdates = true;
-      }
-
-      if (!hasUpdates) {
-        return { snapshot, hasUpdates: false };
-      }
-
-      return {
-        snapshot: normalizeSnapshot({
-          ...snapshot,
-          assetHoldings: holdings,
-          assetRecurringPlans: plans,
-          assetTradeRecords: tradeRecords,
-        }),
-        hasUpdates,
-      };
-    },
+        },
+      }),
     [runningInAndroid],
   );
 
@@ -1426,7 +1204,9 @@ const App: React.FC = () => {
         {storageError && <div role="alert" className="mb-4 flex items-center justify-between rounded-xl bg-red-50 px-4 py-3 text-sm text-danger">
           <span>{storageError}</span><button onClick={() => setStorageError('')} className="ml-3">关闭</button>
         </div>}
-        {renderContent()}
+        <Suspense fallback={<div className="py-16 text-center text-secondary" role="status">正在加载</div>}>
+          {renderContent()}
+        </Suspense>
       </main>
 
       {assetSyncNotice && (
