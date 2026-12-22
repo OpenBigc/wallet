@@ -39,7 +39,7 @@ export function BillList({ transactions, categories, onEdit }: DashboardProps) {
             <Icon className="h-5 w-5 shrink-0" />
             <span className="min-w-0 flex-1">
               <span className="block font-medium">{category?.name ?? '未分类'}</span>
-              {summary && <span className="block whitespace-pre-wrap break-all text-sm text-secondary">{summary}</span>}
+              {summary && <span className="mt-0.5 block whitespace-pre-wrap break-all text-xs font-normal leading-4 text-secondary">{summary}</span>}
             </span>
             <span className={`max-w-[50%] break-all text-right font-semibold ${t.type === 'income' ? 'text-success' : 'text-primary'}`}>
               {t.type === 'income' ? '+' : '−'}{billMoney(t.amount)}

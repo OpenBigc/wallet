@@ -542,7 +542,7 @@ const Analysis: React.FC<AnalysisProps> = ({
           </div>
           {hasQuotesToSync && (
             <div role="status" className="text-right text-xs text-secondary">
-              <p>{quoteStatus}</p><p>每月 1 日自动更新</p>
+              {quoteStatus}
             </div>
           )}
         </div>

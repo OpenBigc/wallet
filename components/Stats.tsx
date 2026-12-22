@@ -77,10 +77,11 @@ export default function Stats({ transactions, categories, onEdit }: StatsProps) 
   return <div className="animate-slide-up space-y-4">
     <Switch labels={modeLabels} value={mode} change={setMode} />
     <PeriodPicker mode={mode} date={period.start} onChange={setDate} />
-    <section className="grid grid-cols-2 gap-3">
+    <section className="grid grid-cols-2 gap-3 rounded-2xl bg-surface p-4">
       <Metric label="总支出" value={money(data.totalExpense)} large />
       <Metric label="总收入" value={money(data.totalIncome)} large color="text-success" />
       {health && <>
+        <div className="col-span-2 border-t border-border" />
         <Metric label="净结余" value={money(health.netBalance)} color={health.netBalance < 0 ? 'text-danger' : 'text-success'} />
         <Metric label="储蓄率" value={`${health.savingsRate.toFixed(1)}%`} />
         <Metric label="日均支出" value={money(health.avgDailyExpense)} />
@@ -151,8 +152,8 @@ export default function Stats({ transactions, categories, onEdit }: StatsProps) 
 }
 
 function Metric({ label, value, large, color = 'text-primary' }: { label: string; value: string; large?: boolean; color?: string }) {
-  return <div className="min-w-0 rounded-2xl border border-border bg-white p-3 tabular-nums">
+  return <div className="min-w-0 tabular-nums">
     <p className="text-xs text-secondary">{label}</p>
-    <p className={`mt-2 break-all font-bold ${large ? 'text-lg sm:text-xl' : 'text-base'} ${color}`}>{value}</p>
+    <p className={`break-all font-bold ${large ? 'text-xl' : 'text-base'} ${color}`}>{value}</p>
   </div>;
 }
