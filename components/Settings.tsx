@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import {
   AutoBookkeepingSettings as AutoBookkeepingSettingsData,
@@ -52,7 +52,20 @@ interface SettingsProps {
 
 const Settings: React.FC<SettingsProps> = (props) => {
   const [activeSection, setActiveSection] = useState<string | null>(null);
-  const toggleSection = (section: string) => setActiveSection(current => current === section ? null : section);
+  const toggleSection = (section: string) => {
+    if (activeSection) {
+      if (history.state?.settings === activeSection) history.back();
+      else setActiveSection(null);
+    } else {
+      history.pushState({ settings: section }, '');
+      setActiveSection(section);
+    }
+  };
+  useEffect(() => {
+    const back = () => setActiveSection(null);
+    window.addEventListener('popstate', back);
+    return () => window.removeEventListener('popstate', back);
+  }, []);
   const isAndroidNative = Capacitor.getPlatform() === 'android';
 
   return (
@@ -60,8 +73,10 @@ const Settings: React.FC<SettingsProps> = (props) => {
       <section>
         <SectionHeader title="记账" />
         <div className="overflow-hidden rounded-3xl border border-border bg-white divide-y divide-border">
-          <SettingsPanel id="setup" title="使用设置" open={activeSection === 'setup'} onToggle={toggleSection}>
-            {isAndroidNative && <AccessibilityRecoverySetup onOpenAccessibilitySettings={props.onOpenAccessibilitySettings} />}
+          {isAndroidNative && <SettingsPanel id="setup" title="使用设置" open={activeSection === 'setup'} onToggle={toggleSection}>
+            <AccessibilityRecoverySetup onOpenAccessibilitySettings={props.onOpenAccessibilitySettings} />
+          </SettingsPanel>}
+          <SettingsPanel id="model" title="识别模型" open={activeSection === 'model'} onToggle={toggleSection}>
             <ModelSettings llmConfig={props.llmConfig} onUpdateLLMConfig={props.onUpdateLLMConfig} onTestModelConfig={props.onTestModelConfig} />
           </SettingsPanel>
           <SettingsPanel id="automatic" title="自动识别" value={props.autoBookkeepingSettings.paymentAutoCapture ? '已开启' : '已关闭'} open={activeSection === 'automatic'} onToggle={toggleSection}>

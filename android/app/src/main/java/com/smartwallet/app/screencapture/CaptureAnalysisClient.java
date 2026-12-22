@@ -30,7 +30,7 @@ public class CaptureAnalysisClient {
         "你只能识别两种交易类型：expense 或 income。\n" +
         "付款成功、消费支出、扣款成功等记为 expense。\n" +
         "收款到账、退款到账、报销到账等记为 income。\n" +
-        "note 只写一条简短备注，包含原来需要放在摘要里的关键信息，不要再额外输出 summary。\n" +
+        "note 是唯一摘要，完整保留商户或交易对方、商品、用途、备注及其他交易信息，不要再额外输出 summary。\n" +
         "如果截图里出现取餐号、取餐码、餐号、柜号、口令等用于取餐的号码或短码，写入 pickupCode；没有就写空字符串。\n" +
         "如果截图显示“先用后付”“0元下单”“本次支付0元”等延后扣款场景，即使当前支付金额为0，只要能从订单应付金额、待扣金额、合计金额或商品成交价中确认后续实际需要扣款的金额，就将该金额作为 amount 并记为 expense；不要将 amount 设为0，也不要判定为无法确认金额。\n" +
         "如果截图无法确认金额，就仍然只返回 JSON，并将 amount 设为 0，categoryId 设为空字符串，note 写明原因。\n" +
@@ -327,8 +327,8 @@ public class CaptureAnalysisClient {
             "如果截图只有资产交易回执或收益，且没有持仓明细，跳过下列分支，直接返回 {\"kind\":\"bookkeeping\",\"amount\":0,\"categoryId\":\"\",\"note\":\"资产交易\"}。\n" +
             "无法确定时默认按记账处理，kind 写 bookkeeping。\n\n" +
             "【记账】\n" +
-            "返回示例：{\"kind\":\"bookkeeping\",\"transactionType\":\"expense\",\"amount\":32.5,\"merchantName\":\"示例商家\",\"occurredAt\":\"2026-01-01\",\"categoryId\":\"分类ID\",\"note\":\"\",\"pickupCode\":\"\"}\n" +
-            "以下记账规则仅用于字段提取，返回格式以本分支的示例为准。\n" + bookkeepingPrompt + "\n\n" +
+            "返回示例：{\"kind\":\"bookkeeping\",\"transactionType\":\"expense\",\"amount\":32.5,\"occurredAt\":\"2026-01-01\",\"categoryId\":\"分类ID\",\"note\":\"示例商家 · 午餐\",\"pickupCode\":\"\"}\n" +
+            "以下记账规则仅用于字段提取，返回格式以本分支的示例为准。商户、摘要和备注完整合并到 note。\n" + bookkeepingPrompt + "\n\n" +
             "【持仓】\n" +
             "返回示例：{\"kind\":\"asset\",\"holdings\":[{\"assetType\":\"stock\",\"code\":\"AAPL\",\"market\":\"us\",\"currency\":\"USD\",\"name\":\"示例持仓\",\"shares\":2,\"totalCost\":200,\"unitCost\":100,\"marketValue\":210,\"holdingProfit\":10,\"profitRate\":5}]}\n" +
             AssetScreenshotAnalysisClient.EXTRACTION_RULES + "\n\n" +
@@ -354,7 +354,8 @@ public class CaptureAnalysisClient {
         String joinedExpenseOptions = joinOptions(expenseOptions);
         String joinedIncomeOptions = joinOptions(incomeOptions);
         String configuredPrompt = llmConfig == null ? "" : llmConfig.optString("capturePrompt", "");
-        String prompt = configuredPrompt.replace(LEGACY_BOOKKEEPING_FORMAT, "").trim();
+        String prompt = configuredPrompt.replace(LEGACY_BOOKKEEPING_FORMAT, "")
+            .replace(LEGACY_BOOKKEEPING_FORMAT.replace("\"merchantName\":\"...\",", ""), "").trim();
         if (prompt.isEmpty()) {
             prompt = DEFAULT_CAPTURE_PROMPT;
         }

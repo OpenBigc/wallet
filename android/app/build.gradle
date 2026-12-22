@@ -11,8 +11,8 @@ android {
         applicationId "com.smartwallet.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode (ciVersionCode == null ? 23 : ciVersionCode.toInteger())
-        versionName (ciVersionName ?: "2.4.9-debug")
+        versionCode (ciVersionCode == null ? 39 : ciVersionCode.toInteger())
+        versionName (ciVersionName ?: "2.4.25-refactor")
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

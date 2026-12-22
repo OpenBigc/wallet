@@ -73,6 +73,11 @@ public class CaptureAnalysisClientTest {
         assertEquals("bookkeeping", bookkeeping.getString("kind"));
         assertEquals("expense", bookkeeping.getString("transactionType"));
         assertFalse(bookkeeping.has("holdings"));
+        assertFalse(bookkeeping.has("merchantName"));
+        assertFalse(bookkeeping.has("summary"));
+        assertEquals("示例商家 · 午餐", bookkeeping.getString("note"));
+        assertTrue(bookkeeping.has("pickupCode"));
+        assertTrue(prompt.contains("note 是唯一摘要"));
 
         assertTrue(examples.find());
         JSONObject asset = new JSONObject(examples.group(1));

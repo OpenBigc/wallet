@@ -22,6 +22,7 @@ export interface Transaction {
   sourcePackage?: string;
   needsReview?: boolean;
   captureSummary?: string;
+  summaryEdited?: boolean;
   createdAt?: string;
   updatedAt?: string;
 }

@@ -1,327 +1,160 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { X, Check, Calendar, Plus, ChevronLeft, Pencil, Trash2, Calculator } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { X, Plus, ChevronLeft, Trash2 } from 'lucide-react';
 import { TransactionType, Category, Transaction } from '../types';
 import { getIconComponent, COLORS } from '../constants';
 import { v4 as uuidv4 } from 'uuid';
-import CalculatorKeyboard from './CalculatorKeyboard';
 import { toLocalDateKey } from '../services/assetEngine';
 import { isExternalBillCategory } from '../services/externalBills';
+import { billDate, billSummary, editSummary } from '../services/billDisplay';
+import { appendBillKey, calculateBill } from '../services/billCalculator';
+import CalculatorKeyboard from './CalculatorKeyboard';
+import { DateField } from './PeriodPicker';
 
 interface AddTransactionProps {
   isOpen: boolean;
   onClose: () => void;
   onAdd: (data: Omit<Transaction, 'id'>, id: string) => Promise<void> | void;
   onUpdate?: (id: string, data: Partial<Transaction>) => Promise<void> | void;
-  onDelete?: (id: string) => void;
+  onDelete?: (id: string) => Promise<boolean | void> | boolean | void;
   categories: Category[];
-  onAddCategory: (category: Category) => void;
+  onAddCategory: (category: Category) => Promise<void> | void;
   editData?: Transaction | null;
 }
 
-const AddTransaction: React.FC<AddTransactionProps> = ({
-  isOpen,
-  onClose,
-  onAdd,
-  onUpdate,
-  onDelete,
-  categories,
-  onAddCategory,
-  editData,
-}) => {
+const AddTransaction: React.FC<AddTransactionProps> = ({ isOpen, onClose, onAdd, onUpdate, onDelete, categories, onAddCategory, editData }) => {
   const [type, setType] = useState<TransactionType>('expense');
-  const [amount, setAmount] = useState('');
+  const [expression, setExpression] = useState('');
+  const [replace, setReplace] = useState(false);
   const [categoryId, setCategoryId] = useState('');
-  const [date, setDate] = useState(() => toLocalDateKey(new Date()));
+  const [date, setDate] = useState('');
   const [note, setNote] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [name, setName] = useState('');
+  const [color, setColor] = useState(COLORS[0]);
+  const [typing, setTyping] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
   const draftId = useRef('');
-  const saving = useRef(false);
-  
-  const [isCreatingCategory, setIsCreatingCategory] = useState(false);
-  const [newCatName, setNewCatName] = useState('');
-  const [newCatColor, setNewCatColor] = useState(COLORS[0]);
-  const [showCalculator, setShowCalculator] = useState(false);
-  const [showCategoryError, setShowCategoryError] = useState(false);
 
   useEffect(() => {
-    if (editData && isOpen) {
-      setType(editData.type);
-      setAmount(editData.amount.toString());
-      setCategoryId(editData.categoryId);
-      setDate(editData.date);
-      setNote(editData.note || '');
-      setShowCategoryError(false);
-    } else if (isOpen) {
-      setAmount('');
-      setNote('');
-      setDate(toLocalDateKey(new Date()));
-      draftId.current = uuidv4();
-      setCategoryId('');
-      setShowCategoryError(false);
-    }
-  }, [editData, isOpen]);
+    if (!isOpen) return;
+    draftId.current = uuidv4();
+    setType(editData?.type ?? 'expense');
+    setExpression(editData?.amount.toFixed(2) ?? '');
+    setReplace(!!editData);
+    setCategoryId(editData?.categoryId ?? '');
+    setNote(editData ? billSummary(editData) : '');
+    setDate(editData ? billDate(editData.date) : toLocalDateKey(new Date()));
+    setCreating(false);
+    setName('');
+    setTyping(false);
+    setError('');
+  }, [isOpen, editData]);
 
   if (!isOpen) return null;
-
-  const filteredCategories = categories.filter(category => category.type === type && isExternalBillCategory(type, category.id));
-  const handleSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!amount || saving.current) return;
-
-    if (!filteredCategories.some(category => category.id === categoryId)) {
-      setShowCategoryError(true);
-      const categoryGrid = document.querySelector('[data-category-grid]') as HTMLDivElement;
-      if (categoryGrid) {
-        categoryGrid.scrollIntoView({ behavior: 'smooth', block: 'center' });
-      }
-      return;
+  const options = categories.filter(c => c.type === type && isExternalBillCategory(type, c.id));
+  const result = calculateBill(expression);
+  const handleKey = (key: string) => {
+    setError('');
+    if (key === '=') {
+      if (!result || Number(result) < 0) return setError('请检查算式');
+      setExpression(result);
+      setReplace(true);
+    } else {
+      setExpression(appendBillKey(replace && /[0-9.]/.test(key) ? '' : expression, key));
+      setReplace(false);
     }
+  };
 
-    const numAmount = parseFloat(amount);
-    const data = { amount: numAmount, type, categoryId, date, note };
-    saving.current = true;
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true);
     try {
+      if (creating) {
+        if (!name.trim()) return setError('请填写分类名称');
+        const id = uuidv4();
+        await onAddCategory({ id, type, name: name.trim(), color, icon: 'Star' });
+        setCategoryId(id);
+        setName('');
+        setCreating(false);
+        setError('');
+        return;
+      }
+      if (!result || Number(result) <= 0) return setError('请输入有效金额');
+      if (!options.some(c => c.id === categoryId)) return setError('请选择分类');
+      if (!date) return setError('请选择日期');
+      const amount = editData && editData.amount.toFixed(2) === expression ? editData.amount : Number(result);
+      const data = { type, categoryId, amount, date };
       if (editData && onUpdate) {
-        await onUpdate(editData.id, data);
+        await onUpdate(editData.id, { ...data, date: date === billDate(editData.date) ? editData.date : date, ...editSummary(editData, note) });
       } else {
-        await onAdd(data, draftId.current);
+        await onAdd({ ...data, note }, draftId.current);
       }
       onClose();
-    } catch (error) {
-      alert(error instanceof Error ? error.message : '保存失败');
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '保存失败');
     } finally {
-      saving.current = false;
+      setBusy(false);
     }
   };
 
-  const handleCreateCategory = () => {
-    if (!newCatName.trim()) return;
-    const newCat: Category = {
-      id: uuidv4(),
-      name: newCatName,
-      icon: 'Star',
-      color: newCatColor,
-      type
-    };
-    onAddCategory(newCat);
-    setCategoryId(newCat.id);
-    setIsCreatingCategory(false);
-    setNewCatName('');
-  };
-
-  const handleDelete = () => {
-    if (editData && onDelete) {
-      onDelete(editData.id);
-      onClose();
-    }
-  };
-
-  return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-zinc-900/40 backdrop-blur-sm animate-fade-in">
-      <div className="bg-white w-full max-w-md h-[95vh] sm:h-auto sm:rounded-3xl rounded-t-3xl shadow-2xl flex flex-col animate-slide-up overflow-hidden">
-        
-        {/* Minimal Header */}
-        <div className="p-6 flex items-center justify-between">
-            <button onClick={isCreatingCategory ? () => setIsCreatingCategory(false) : onClose} className="p-2 -ml-2 text-primary hover:bg-surface rounded-full transition-colors">
-                {isCreatingCategory ? <ChevronLeft className="w-7 h-7" /> : <X className="w-7 h-7" />}
-            </button>
-            <div className="flex bg-surface p-1 rounded-xl border border-border">
-               <button
-                  type="button"
-                  onClick={() => setType('expense')}
-                  className={`px-6 py-2 text-sm font-bold rounded-lg transition-all ${
-                    type === 'expense' ? 'bg-primary text-white' : 'text-secondary hover:text-primary'
-                  }`}
-               >
-                  支出
-               </button>
-               <button
-                  type="button"
-                  onClick={() => setType('income')}
-                  className={`px-6 py-2 text-sm font-bold rounded-lg transition-all ${
-                    type === 'income' ? 'bg-primary text-white' : 'text-secondary hover:text-primary'
-                  }`}
-               >
-                  收入
-               </button>
-            </div>
-            <div className="w-10"></div>
-        </div>
-
-        {isCreatingCategory ? (
-          // CREATE CATEGORY
-          <div className="flex-1 p-8 flex flex-col gap-8">
-            <h2 className="text-3xl font-light">新建分类</h2>
-            <input
-                  type="text"
-                  autoFocus
-                  value={newCatName}
-                  onChange={(e) => setNewCatName(e.target.value)}
-                  placeholder="分类名称"
-                  className="w-full text-4xl font-bold border-b border-border pb-3 focus:border-primary placeholder-zinc-200 outline-none"
-            />
-            
-            <div className="grid grid-cols-6 gap-4">
-                 {COLORS.map(color => (
-                   <button
-                     key={color}
-                     onClick={() => setNewCatColor(color)}
-                     className={`w-12 h-12 rounded-full transition-all ${newCatColor === color ? 'scale-125 ring-2 ring-primary ring-offset-2' : 'opacity-80'}`}
-                     style={{ backgroundColor: color }}
-                   />
-                 ))}
-            </div>
-
-             <button
-                onClick={handleCreateCategory}
-                disabled={!newCatName.trim()}
-                className="mt-auto w-full bg-primary text-white py-5 rounded-2xl font-bold text-lg"
-            >
-                创建
-            </button>
-          </div>
-        ) : (
-          // ADD / EDIT TRANSACTION
-          <form onSubmit={handleSubmit} className="flex-1 overflow-y-auto px-6 pb-8 space-y-10">
-            
-            {editData && (
-              <div className="flex flex-col items-center justify-center -mb-6 text-sm font-medium text-secondary gap-2">
-                 <div className="flex items-center gap-2">
-                    <Pencil className="w-4 h-4" />
-                    <span>正在编辑</span>
-                 </div>
-                 {editData.createdBy === 'screenshot_capture' && (
-                  <div className="w-full rounded-2xl bg-zinc-50 border border-border px-4 py-3 text-xs text-secondary mt-2">
-                    {editData.merchantName && <p>商户：{editData.merchantName}</p>}
-                    {editData.sourcePackage && <p className="mt-1">来源：{editData.sourcePackage}</p>}
-                    {editData.captureSummary && <p className="mt-1 break-words">识别摘要：{editData.captureSummary}</p>}
-                  </div>
-                 )}
-              </div>
-            )}
-
-            {/* Huge Amount Input */}
-            <div className="flex flex-col items-center justify-center py-6">
-               <div className="flex items-baseline gap-2 text-primary">
-                  <span className="text-5xl font-light">¥</span>
-                  <button
-                      type="button"
-                      onClick={() => setShowCalculator(true)}
-                      className="w-full max-w-[300px] text-center text-7xl font-bold text-primary placeholder-zinc-200 bg-transparent border-none focus:ring-0 p-0 hover:bg-surface rounded-xl transition-colors"
-                  >
-                      {amount || '0'}
-                  </button>
-               </div>
-            </div>
-
-            {/* Category Grid */}
-            <div data-category-grid>
-               <div className="flex items-center gap-2 mb-4">
-                  <label className="text-sm font-bold text-zinc-400 uppercase tracking-wider">分类</label>
-                  {showCategoryError && (
-                    <span className="text-xs text-danger">请选择分类</span>
-                  )}
-               </div>
-               <div className="grid grid-cols-4 gap-4">
-                  {filteredCategories.map(cat => {
-                      const Icon = getIconComponent(cat.icon);
-                      const isSelected = categoryId === cat.id;
-                      return (
-                          <button
-                              key={cat.id}
-                              type="button"
-                              onClick={() => {
-                                setCategoryId(cat.id);
-                                setShowCategoryError(false);
-                              }}
-                              className={`flex flex-col items-center gap-2 transition-all ${
-                                  isSelected ? 'opacity-100 scale-105' : 'opacity-50 hover:opacity-80'
-                              }`}
-                          >
-                              <div className={`w-14 h-14 rounded-2xl flex items-center justify-center transition-all ${
-                                  isSelected ? 'bg-primary text-white shadow-lg' : 'bg-surface text-primary border border-border'
-                              }`}>
-                                  <Icon className="w-6 h-6" />
-                              </div>
-                              <span className="text-xs font-medium text-primary truncate w-full text-center">
-                                  {cat.name}
-                              </span>
-                          </button>
-                      );
-                  })}
-                  <button
-                      type="button"
-                      onClick={() => setIsCreatingCategory(true)}
-                      className="flex flex-col items-center gap-2 opacity-50 hover:opacity-80"
-                  >
-                      <div className="w-14 h-14 rounded-2xl flex items-center justify-center bg-surface border border-dashed border-zinc-400 text-zinc-400">
-                          <Plus className="w-6 h-6" />
-                      </div>
-                      <span className="text-xs font-medium text-primary">添加</span>
-                  </button>
-               </div>
-            </div>
-
-            {/* Details */}
-            <div className="space-y-5">
-               <div className="flex gap-4">
-                  <div className="flex-1 relative">
-                      <Calendar className="absolute left-4 top-4 w-5 h-5 text-zinc-400" />
-                      <input
-                          type="date"
-                          value={date}
-                          onChange={(e) => setDate(e.target.value)}
-                          className="w-full bg-surface border border-border rounded-2xl py-4 pl-12 pr-4 text-base font-medium"
-                      />
-                  </div>
-                  <div className="flex-1">
-                      <input
-                          type="text"
-                          value={note}
-                          onChange={(e) => setNote(e.target.value)}
-                          placeholder="备注..."
-                          className="w-full bg-surface border border-border rounded-2xl py-4 px-5 text-base font-medium"
-                      />
-                  </div>
-               </div>
-            </div>
-
-            <div className="space-y-3">
-              <button
-                  type="submit"
-                  className="w-full bg-primary text-white py-5 rounded-2xl font-bold text-xl hover:bg-zinc-800 active:scale-95 transition-all flex items-center justify-center gap-3"
-              >
-                  <Check className="w-6 h-6" />
-                  <span>{editData ? '更新' : '保存'}</span>
-              </button>
-
-              {editData && onDelete && (
-                <button
-                    type="button"
-                    onClick={handleDelete}
-                    className="w-full bg-danger text-white py-5 rounded-2xl font-bold text-xl hover:bg-red-600 active:scale-95 transition-all flex items-center justify-center gap-3"
-                >
-                    <Trash2 className="w-6 h-6" />
-                    <span>删除</span>
-                </button>
-              )}
-            </div>
-          </form>
-        )}
-
-        {/* Calculator Keyboard Modal */}
-        {showCalculator && (
-          <CalculatorKeyboard
-            initialValue={amount}
-            onResult={(value) => {
-              setAmount(value);
-              setShowCalculator(false);
-            }}
-            onClose={() => setShowCalculator(false)}
-          />
-        )}
+  return <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/30" style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+    <form onSubmit={submit} role="dialog" aria-modal="true" aria-label={creating ? '新建分类' : editData ? '编辑账单' : '记账'}
+      className="flex h-full max-h-[850px] w-full max-w-lg flex-col overflow-hidden rounded-t-2xl bg-white"
+      style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}>
+      <div className="flex shrink-0 items-center justify-between gap-2 px-3 py-2">
+        <button type="button" disabled={busy} aria-label={creating ? '返回' : '关闭'} className="grid h-11 w-11 place-items-center"
+          onClick={() => { setError(''); creating ? setCreating(false) : onClose(); }}>{creating ? <ChevronLeft /> : <X />}</button>
+        {creating ? <h2 className="font-semibold">新建分类</h2> : <div className="flex rounded-xl bg-accent p-1">
+          {(['expense', 'income'] as const).map(kind => <button key={kind} type="button" aria-pressed={kind === type}
+            className={`rounded-lg px-4 py-2 text-sm font-semibold ${kind === type ? 'bg-white shadow-sm' : 'text-secondary'}`}
+            onClick={() => { if (type !== kind) setCategoryId(''); setType(kind); setError(''); }}>{kind === 'expense' ? '支出' : '收入'}</button>)}
+        </div>}
+        <button disabled={busy} className="h-11 rounded-xl bg-primary px-4 text-sm font-bold text-white disabled:opacity-50">{creating ? '创建' : editData ? '更新' : '保存'}</button>
       </div>
-    </div>
-  );
+      {error && <p role="alert" className="px-4 text-center text-sm text-danger">{error}</p>}
+      {creating ? <div className="space-y-6 overflow-y-auto p-5">
+        <input autoFocus value={name} onChange={e => setName(e.target.value)} placeholder="分类名称" className="w-full rounded-xl border border-border p-3" />
+        <div className="grid grid-cols-6 gap-3">{COLORS.map(c => <button key={c} type="button" aria-label={c} onClick={() => setColor(c)}
+          className={`aspect-square rounded-full ${color === c ? 'ring-2 ring-primary ring-offset-2' : ''}`} style={{ backgroundColor: c }} />)}</div>
+      </div> : <>
+        <button type="button" aria-label="金额" onClick={() => setTyping(false)} className="shrink-0 px-4 pb-2 text-right tabular-nums">
+          <span className="block truncate text-xs text-secondary" dir="rtl"><bdi dir="ltr">{replace ? '' : expression || '金额'}</bdi></span>
+          <span className="block break-all text-3xl font-bold">¥{result ?? (expression ? '—' : '0.00')}</span>
+        </button>
+        <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-3">
+          <div className="flex items-center gap-2">
+            <DateField label="日期" value={date} onChange={setDate} />
+            {editData && onDelete && <button type="button" disabled={busy} onClick={async () => {
+              setBusy(true);
+              try {
+                const deleted = await onDelete(editData.id);
+                if (deleted === false) setBusy(false);
+              } catch {
+                setError('删除失败');
+                setBusy(false);
+              }
+            }} className="flex h-11 items-center gap-1 px-2 text-sm text-danger"><Trash2 size={16} />删除</button>}
+          </div>
+          <textarea aria-label="摘要" rows={2} value={note} onChange={e => setNote(e.target.value)} placeholder="摘要" onFocus={() => setTyping(true)} onBlur={() => setTyping(false)}
+            className="block w-full resize-none rounded-xl border border-border px-3 py-2 text-base" />
+          <div className="grid grid-cols-5 gap-x-1 gap-y-2">
+            {options.map(cat => {
+              const Icon = getIconComponent(cat.icon);
+              return <button key={cat.id} type="button" aria-pressed={categoryId === cat.id} onClick={() => { setCategoryId(cat.id); setError(''); }}
+                className={`flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl text-xs ${categoryId === cat.id ? 'bg-primary text-white' : 'bg-surface'}`}>
+                <Icon size={20} /><span className="w-full truncate">{cat.name}</span>
+              </button>;
+            })}
+            <button type="button" onClick={() => { setCreating(true); setError(''); }} className="flex min-h-14 flex-col items-center justify-center gap-1 rounded-xl border border-dashed border-border text-xs"><Plus size={20} />添加</button>
+          </div>
+          {editData?.sourcePackage && <p className="break-all text-xs text-secondary">来源：{editData.sourcePackage}</p>}
+        </div>
+        {!typing && <CalculatorKeyboard onKey={handleKey} />}
+      </>}
+    </form>
+  </div>;
 };
 
 export default AddTransaction;

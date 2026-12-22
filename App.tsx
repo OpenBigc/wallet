@@ -1,7 +1,7 @@
 import { getNativeAccountId } from './services/nativeScope';
 import { refreshPortfolio } from './services/weeklyPortfolio';
 import React, { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { LayoutDashboard, PieChart, Plus, BarChart3, Settings as SettingsIcon } from 'lucide-react';
+import { BookOpen, PieChart, Plus, Wallet, Settings as SettingsIcon } from 'lucide-react';
 import { v4 as uuidv4 } from 'uuid';
 
 import {
@@ -204,42 +204,12 @@ const App: React.FC = () => {
     }
   }, []);
 
-  const openTransactionDetails = useCallback(
-    async (transaction: Transaction) => {
-      let transactionToOpen = transaction;
+  const openTransactionDetails = useCallback((transaction: Transaction) => {
+    setEditingTransaction(transaction);
+    setIsAddModalOpen(true);
+  }, []);
 
-      if (transaction.needsReview) {
-        const reviewedTransaction: Transaction = {
-          ...transaction,
-          needsReview: false,
-          updatedAt: new Date().toISOString(),
-        };
-
-        try {
-          if (runningInAndroid) {
-            const nextSnapshot = await saveNativeTransaction(reviewedTransaction);
-            applySnapshot(nextSnapshot);
-            transactionToOpen =
-              nextSnapshot.transactions.find((item) => item.id === reviewedTransaction.id) ?? reviewedTransaction;
-          } else {
-            const nextSnapshot = normalizeSnapshot({
-              ...buildCurrentSnapshot(),
-              transactions: transactions.map((item) => (item.id === reviewedTransaction.id ? reviewedTransaction : item)),
-            });
-            applySnapshot(nextSnapshot);
-            transactionToOpen =
-              nextSnapshot.transactions.find((item) => item.id === reviewedTransaction.id) ?? reviewedTransaction;
-          }
-        } catch (error) {
-          console.error('Failed to clear review state before opening transaction', error);
-        }
-      }
-
-      setEditingTransaction(transactionToOpen);
-      setIsAddModalOpen(true);
-    },
-    [applySnapshot, buildCurrentSnapshot, runningInAndroid, transactions],
-  );
+  useEffect(() => { window.scrollTo(0, 0); }, [activeTab]);
 
   useWalletInitialization({
     runningInAndroid,
@@ -270,17 +240,6 @@ const App: React.FC = () => {
     setPendingEditTransactionId('');
     if (externalBills.includes(targetTransaction)) void openTransactionDetails(targetTransaction);
   }, [externalBills, openTransactionDetails, pendingEditTransactionId, transactions]);
-
-  useEffect(() => {
-    if (!assetSyncNotice) {
-      return;
-    }
-
-    const timer = window.setTimeout(() => {
-      setAssetSyncNotice('');
-    }, 3000);
-    return () => window.clearTimeout(timer);
-  }, [assetSyncNotice]);
 
   useEffect(() => {
     if (!isInitialized || !hasLoadedRef.current || isHydratingRef.current || runningInAndroid) {
@@ -345,16 +304,14 @@ const App: React.FC = () => {
   };
 
   const handleDeleteTransaction = async (id: string) => {
-    if (!window.confirm('确认删除？')) {
-      return;
-    }
-
+    if (!window.confirm('确认删除？')) return false;
     if (runningInAndroid) {
       applySnapshot(await deleteNativeTransaction(id));
-      return;
+    } else {
+      setTransactions((previous) => previous.filter((transaction) => transaction.id !== id));
     }
-
-    setTransactions((previous) => previous.filter((transaction) => transaction.id !== id));
+    handleCloseAddModal();
+    return true;
   };
 
   const handleAddCategory = async (category: Category) => {
@@ -493,12 +450,13 @@ const App: React.FC = () => {
       if (syncingAssetsRef.current) return false;
       const revision = webAssetRevision.current;
       syncingAssetsRef.current = true;
+      setAssetSyncNotice('行情同步中');
       try {
         const recurring = await processAssetRecurringPlans(baseSnapshot);
         const result = await refreshPortfolio(recurring.snapshot,
           runningInAndroid ? syncNativeWeeklyAssetQuotes : syncWebWeeklyAssetQuotes, force);
         if (webAssetRevision.current !== revision) return false;
-        setAssetSyncNotice(result.failed ? '行情未补齐' : '');
+        setAssetSyncNotice(result.failed ? '行情不全' : '');
         if (result.snapshot === baseSnapshot) return !result.failed;
         const next = normalizeSnapshot(result.snapshot);
         if (runningInAndroid) {
@@ -520,6 +478,7 @@ const App: React.FC = () => {
         return false;
       } finally {
         syncingAssetsRef.current = false;
+        if (webAssetRevision.current !== revision) setAssetSyncNotice('');
       }
     },
     [applySnapshot, processAssetRecurringPlans, runningInAndroid],
@@ -695,9 +654,8 @@ const App: React.FC = () => {
     applySnapshot(nextSnapshot);
   };
 
-  const handleSyncAssetQuotes = useCallback(async () => {
-    await syncAssetQuotesForSnapshot(buildCurrentSnapshot());
-  }, [buildCurrentSnapshot, syncAssetQuotesForSnapshot]);
+  const handleSyncAssetQuotes = useCallback((force: boolean) =>
+    syncAssetQuotesForSnapshot(buildCurrentSnapshot(), force), [buildCurrentSnapshot, syncAssetQuotesForSnapshot]);
 
   const handleAnalyzeAssetScreenshot = async (
     imageBase64: string,
@@ -852,11 +810,10 @@ const App: React.FC = () => {
             transactions={externalBills}
             categories={categories}
             onEdit={handleEditRequest}
-            onDelete={handleDeleteTransaction}
           />
         );
       case AppTab.STATS:
-        return <Stats transactions={externalBills} categories={categories} />;
+        return <Stats transactions={externalBills} categories={categories} onEdit={handleEditRequest} />;
       case AppTab.ANALYSIS:
         return (
           <Analysis
@@ -875,6 +832,7 @@ const App: React.FC = () => {
             onUpdateAssetTradeCash={handleUpdateAssetTradeCash}
             onSaveAssetRecurringPlan={handleSaveAssetRecurringPlan}
             onDeleteAssetRecurringPlan={handleDeleteAssetRecurringPlan}
+            assetSyncNotice={assetSyncNotice}
             onSyncAssetQuotes={handleSyncAssetQuotes}
             onFetchTradeQuote={handleFetchTradeQuote}
             onAnalyzeAssetScreenshot={handleAnalyzeAssetScreenshot}
@@ -911,7 +869,6 @@ const App: React.FC = () => {
             transactions={externalBills}
             categories={categories}
             onEdit={handleEditRequest}
-            onDelete={handleDeleteTransaction}
           />
         );
     }
@@ -959,19 +916,13 @@ const App: React.FC = () => {
         </Suspense>
       </main>
 
-      {assetSyncNotice && (
-        <div className="fixed left-1/2 top-20 z-50 -translate-x-1/2 rounded-full bg-primary px-4 py-2 text-sm font-semibold text-white shadow-lg" role="status">
-          {assetSyncNotice}
-        </div>
-      )}
-
       <nav
         className="fixed bottom-0 left-0 right-0 z-40 bg-background/90 backdrop-blur-lg border-t border-border"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
         <div className="max-w-2xl mx-auto grid grid-cols-5 h-16 items-center">
-          <NavButton active={activeTab === AppTab.DASHBOARD} onClick={() => setActiveTab(AppTab.DASHBOARD)} icon={LayoutDashboard} />
-          <NavButton active={activeTab === AppTab.STATS} onClick={() => setActiveTab(AppTab.STATS)} icon={PieChart} />
+          <NavButton active={activeTab === AppTab.DASHBOARD} onClick={() => setActiveTab(AppTab.DASHBOARD)} icon={BookOpen} label="账本" />
+          <NavButton active={activeTab === AppTab.STATS} onClick={() => setActiveTab(AppTab.STATS)} icon={PieChart} label="统计" />
 
           <div className="relative flex items-center justify-center">
             <button
@@ -979,14 +930,14 @@ const App: React.FC = () => {
                 setEditingTransaction(null);
                 setIsAddModalOpen(true);
               }}
-              className="absolute -top-6 w-14 h-14 bg-primary text-white rounded-full shadow-lg shadow-zinc-200 flex items-center justify-center hover:scale-105 active:scale-95 transition-all"
+              className="flex h-14 w-14 flex-col items-center justify-center rounded-2xl bg-primary text-white active:scale-95"
             >
-              <Plus className="w-7 h-7" />
+              <Plus className="w-6 h-6" /><span className="text-xs">记账</span>
             </button>
           </div>
 
-          <NavButton active={activeTab === AppTab.ANALYSIS} onClick={() => setActiveTab(AppTab.ANALYSIS)} icon={BarChart3} />
-          <NavButton active={activeTab === AppTab.SETTINGS} onClick={() => setActiveTab(AppTab.SETTINGS)} icon={SettingsIcon} />
+          <NavButton active={activeTab === AppTab.ANALYSIS} onClick={() => setActiveTab(AppTab.ANALYSIS)} icon={Wallet} label="资产" />
+          <NavButton active={activeTab === AppTab.SETTINGS} onClick={() => setActiveTab(AppTab.SETTINGS)} icon={SettingsIcon} label="设置" />
         </div>
       </nav>
 
@@ -1004,15 +955,16 @@ const App: React.FC = () => {
   );
 };
 
-const NavButton = ({ active, onClick, icon: Icon }: any) => (
+const NavButton = ({ active, onClick, icon: Icon, label }: { active: boolean; onClick: () => void; icon: typeof Wallet; label: string }) => (
   <button
+    aria-current={active ? 'page' : undefined}
     onClick={onClick}
     className={`flex flex-col items-center justify-center w-full h-full transition-all duration-300 ${
-      active ? 'text-primary' : 'text-zinc-300 hover:text-zinc-500'
+      active ? 'text-primary font-bold' : 'text-secondary'
     }`}
   >
     <Icon className="w-6 h-6" strokeWidth={active ? 2.5 : 2} />
-    {active && <span className="w-1 h-1 bg-primary rounded-full mt-1"></span>}
+    <span className="mt-1 text-xs">{label}</span>
   </button>
 );
 

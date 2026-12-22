@@ -97,7 +97,9 @@ describe('DEFAULT_CAPTURE_PROMPT', () => {
 
   it('使用取餐码替代截图摘要字段', () => {
     expect(DEFAULT_CAPTURE_PROMPT).toContain('pickupCode');
-    expect(DEFAULT_CAPTURE_PROMPT).toContain('不要再额外输出 summary');
+    expect(DEFAULT_CAPTURE_PROMPT).toContain('note 是唯一摘要');
+    expect(DEFAULT_CAPTURE_PROMPT).not.toContain('"merchantName"');
+    expect(DEFAULT_CAPTURE_PROMPT).not.toContain('"summary"');
     expect(DEFAULT_CAPTURE_PROMPT).not.toContain('"summary":"..."');
   });
 

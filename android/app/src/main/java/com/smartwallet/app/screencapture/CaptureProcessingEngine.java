@@ -237,7 +237,7 @@ public final class CaptureProcessingEngine {
         safePut(transaction, "merchantName", result.getMerchantName());
         safePut(transaction, "pickupCode", result.getPickupCode());
         safePut(transaction, "sourcePackage", "screen_capture");
-        safePut(transaction, "needsReview", true);
+        safePut(transaction, "needsReview", false);
         safePut(transaction, "captureSummary", resolveCaptureSummary(result));
         safePut(transaction, "createdAt", formatTimestamp(now));
         safePut(transaction, "updatedAt", formatTimestamp(now));
@@ -245,13 +245,8 @@ public final class CaptureProcessingEngine {
     }
 
     private String resolveCaptureSummary(CaptureAnalysisResult result) {
-        if (!result.getNote().isEmpty()) {
-            return result.getNote();
-        }
-        if (!result.getSummary().isEmpty()) {
-            return result.getSummary();
-        }
-        return result.getMerchantName();
+        if (!result.getSummary().isEmpty()) return result.getSummary();
+        return result.getNote().isEmpty() ? result.getMerchantName() : result.getNote();
     }
 
 

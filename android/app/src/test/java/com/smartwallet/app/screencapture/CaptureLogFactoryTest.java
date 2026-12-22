@@ -65,7 +65,7 @@ public class CaptureLogFactoryTest {
         assertEquals("file:///captures/retry.png", completedLog.optString("imagePath"));
         assertEquals("txn-1", completedLog.optString("transactionId"));
         assertEquals("测试商户", completedLog.optString("merchantName"));
-        assertEquals("午饭", completedLog.optString("summary"));
+        assertEquals("午饭 · 识别完成", completedLog.optString("summary"));
         assertEquals("A102", completedLog.optString("pickupCode"));
         assertTrue(completedLog.optDouble("amount", 0d) > 0d);
     }

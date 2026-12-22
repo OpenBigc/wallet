@@ -12,6 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 
+import PeriodPicker from '../PeriodPicker';
 import { AssetPerformanceSnapshot } from '../../types';
 import {
   AssetPositionView,
@@ -53,7 +54,8 @@ const ProfitAnalytics = ({
     ...item,
     label: `${Number(item.date.slice(5, 7))}/${Number(item.date.slice(8, 10))}`,
   }));
-  const calendarYear = latest?.date.slice(0, 4) ?? String(new Date().getFullYear());
+  const [selectedYear, setSelectedYear] = useState<Date | null>(null);
+  const calendarYear = String(selectedYear?.getFullYear() ?? latest?.date.slice(0, 4) ?? new Date().getFullYear());
   const calendarMonths = buildCalendarMonths(calendarYear, history);
   const calendarYears = buildCalendarYears(history);
   const calendarProfit = (calendarMode === 'month' ? calendarMonths : calendarYears)
@@ -92,8 +94,8 @@ const ProfitAnalytics = ({
                     <stop offset="95%" stopColor="#ef4444" stopOpacity={0} />
                   </linearGradient>
                 </defs>
-                <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#a1a1aa' }} axisLine={false} tickLine={false} />
-                <YAxis tick={{ fontSize: 10, fill: '#a1a1aa' }} axisLine={false} tickLine={false} width={48} />
+                <XAxis dataKey="label" tick={{ fontSize: 10, fill: '#52525b' }} axisLine={false} tickLine={false} />
+                <YAxis tick={{ fontSize: 10, fill: '#52525b' }} axisLine={false} tickLine={false} width={48} />
                 <Tooltip formatter={(value: number, name) => [formatSignedPercent(value), String(name)]}
                   labelFormatter={(label) => String(label)}
                   contentStyle={{ borderRadius: '12px', border: '1px solid #e4e4e7', fontSize: '12px', boxShadow: 'none' }} />
@@ -113,7 +115,7 @@ const ProfitAnalytics = ({
             <h3 className="text-base font-semibold text-primary">{usdDistribution.length > 0 ? '人民币盈亏日历' : '盈亏日历'}</h3>
             <p className={`text-sm mt-1 ${profitTone(calendarProfit)}`}>{formatSignedCurrency(calendarProfit)}</p>
           </div>
-          {calendarMode === 'month' && <span className="text-xs text-secondary">{calendarYear}年</span>}
+          {calendarMode === 'month' && <PeriodPicker date={new Date(Number(calendarYear), 0, 1)} mode="year" onChange={setSelectedYear} />}
         </div>
         <SegmentedControl value={calendarMode} options={[{ value: 'month', label: '月' }, { value: 'year', label: '年' }]}
           onChange={(value) => setCalendarMode(value as AssetCalendarMode)} />
@@ -157,7 +159,7 @@ const HoldingDistribution = ({ title, distribution }: { title: string; distribut
         {visibleDistribution.map((item) => <div key={item.id} className="grid grid-cols-[0.5rem_1fr_auto] gap-2 items-center text-xs">
           <span className="w-2 h-2 rounded-full" style={{ backgroundColor: item.color }} />
           <span className="text-primary min-w-0"><span className="block break-words">{item.name}</span>
-            <span className="block mt-1 text-secondary tabular-nums">{formatAssetMoney(item.value)}</span></span>
+            <span className="block mt-1 break-all text-secondary tabular-nums">{formatAssetMoney(item.value)}</span></span>
           <span className="text-secondary">{item.percent.toFixed(1)}%</span>
         </div>)}
       </div>
@@ -175,12 +177,12 @@ const SegmentedControl = ({ value, options, onChange }: {
 </div>;
 
 const EmptyPanel = ({ label }: { label: string }) =>
-  <div className="h-full min-h-32 flex items-center justify-center text-sm text-zinc-300">{label}</div>;
+  <div className="h-full min-h-32 flex items-center justify-center text-sm text-secondary">{label}</div>;
 
 const ProfitCell: React.FC<{ label: string; value?: number; square?: boolean }> = ({ label, value, square = false }) =>
   <div className={`${square ? 'aspect-square' : 'h-16'} rounded-lg flex flex-col items-center justify-center text-[10px] ${
-    !label ? 'bg-transparent' : typeof value === 'number' ? value >= 0 ? 'bg-red-50 text-danger' : 'bg-emerald-50 text-success' : 'bg-surface text-zinc-400'}`}>
-    {label && <><span className="text-[11px] text-primary/70">{label}</span>{typeof value === 'number' && <span>{formatCompactSigned(value)}</span>}</>}
+    !label ? 'bg-transparent' : typeof value === 'number' ? value >= 0 ? 'bg-red-50 text-danger' : 'bg-emerald-50 text-success' : 'bg-surface text-secondary'}`}>
+    {label && <><span className="text-[11px] text-primary/70">{label}</span>{typeof value === 'number' && <span className="break-all text-center text-xs">{formatSignedCurrency(value)}</span>}</>}
   </div>;
 
 const profitTone = (value: number) => (value >= 0 ? 'text-danger' : 'text-success');
@@ -188,11 +190,6 @@ const formatAssetMoney = (value: number) =>
   `${value <= -0.005 ? '-' : ''}¥${Math.abs(value).toLocaleString('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const formatSignedCurrency = (value: number) => `${value >= 0 ? '+' : '-'}¥${Math.abs(value).toFixed(2)}`;
 const formatSignedPercent = (value: number) => `${value >= 0 ? '+' : ''}${value.toFixed(2)}%`;
-const formatCompactSigned = (value: number) => {
-  const prefix = value >= 0 ? '+' : '-';
-  const amount = Math.abs(value);
-  return amount >= 10000 ? `${prefix}${(amount / 10000).toFixed(1)}万` : `${prefix}${amount.toFixed(0)}`;
-};
 
 const buildCumulativeTrendHistory = (history: AssetPerformanceSnapshot[]): CumulativeAssetTrend[] => {
   let profitMultiplier = 1;

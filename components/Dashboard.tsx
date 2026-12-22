@@ -1,184 +1,74 @@
 import React, { useMemo, useState } from 'react';
 import { Transaction, Category } from '../types';
 import { getIconComponent } from '../constants';
-import { ChevronLeft, ChevronRight, Ban } from 'lucide-react';
+import { toLocalDateKey } from '../services/assetEngine';
+import { billDate, billSummary } from '../services/billDisplay';
+import PeriodPicker from './PeriodPicker';
 
 interface DashboardProps {
   transactions: Transaction[];
   categories: Category[];
-  onDelete: (id: string) => void;
   onEdit: (transaction: Transaction) => void;
 }
 
-const Dashboard: React.FC<DashboardProps> = ({ transactions, categories, onDelete, onEdit }) => {
-  const [currentDate, setCurrentDate] = useState(new Date());
+export function BillList({ transactions, categories, onEdit }: DashboardProps) {
+  const groups = useMemo(() => {
+    const days = new Map<string, Transaction[]>();
+    for (const t of transactions) {
+      const key = billDate(t.date);
+      if (!days.has(key)) days.set(key, []);
+      days.get(key)!.push(t);
+    }
+    return [...days].sort(([a], [b]) => b.localeCompare(a));
+  }, [transactions]);
+  if (!groups.length) return <p className="py-16 text-center text-secondary">暂无账单</p>;
+  return <div className="space-y-5">
+    {groups.map(([date, bills]) => {
+      const day = new Date(`${date}T00:00:00`);
+      const totals = sumBills(bills);
+      return <section key={date}>
+        <div className="flex flex-wrap items-center justify-between gap-1 border-b border-border pb-2 text-xs text-secondary">
+          <h3 className="text-sm font-semibold text-primary">{day.getMonth() + 1}月{day.getDate()}日 · {day.toLocaleDateString('zh-CN', { weekday: 'short' })}</h3>
+          <span>{totals.expense > 0 && `−¥${totals.expense.toFixed(2)} `}{totals.income > 0 && <span className="text-success">+¥{totals.income.toFixed(2)}</span>}</span>
+        </div>
+        {bills.map(t => {
+          const category = categories.find(c => c.id === t.categoryId);
+          const Icon = getIconComponent(category?.icon || 'MoreHorizontal');
+          const summary = billSummary(t);
+          return <button key={t.id} type="button" onClick={() => onEdit(t)} className="flex w-full items-center gap-3 py-3 text-left active:bg-surface">
+            <Icon className="h-5 w-5 shrink-0" />
+            <span className="min-w-0 flex-1">
+              <span className="block font-medium">{category?.name ?? '未分类'}</span>
+              {summary && <span className="block whitespace-pre-wrap break-all text-sm text-secondary">{summary}</span>}
+            </span>
+            <span className={`max-w-[50%] break-all text-right font-semibold ${t.type === 'income' ? 'text-success' : 'text-primary'}`}>
+              {t.type === 'income' ? '+' : '−'}¥{t.amount.toFixed(2)}
+            </span>
+          </button>;
+        })}
+      </section>;
+    })}
+  </div>;
+}
 
-  const changeMonth = (increment: number) => {
-    const newDate = new Date(currentDate);
-    newDate.setMonth(newDate.getMonth() + increment);
-    setCurrentDate(newDate);
-  };
+function sumBills(transactions: Transaction[]) {
+  const totals = { income: 0, expense: 0 };
+  for (const t of transactions) totals[t.type] += t.amount;
+  return totals;
+}
 
-  const year = currentDate.getFullYear();
-  const month = currentDate.getMonth() + 1;
-  const monthStr = `${year}-${String(month).padStart(2, '0')}`;
-
-  const monthlyData = useMemo(() => {
-    const filtered = transactions.filter(t => t.date.startsWith(monthStr));
-    filtered.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
-
-    const stats = filtered.reduce((acc, t) => {
-        if (t.type === 'income') acc.income += t.amount;
-        else acc.expense += t.amount;
-        return acc;
-    }, { income: 0, expense: 0 });
-
-    const grouped: Record<string, { transactions: Transaction[], dailyIncome: number, dailyExpense: number }> = {};
-    
-    filtered.forEach(t => {
-        if (!grouped[t.date]) {
-            grouped[t.date] = { transactions: [], dailyIncome: 0, dailyExpense: 0 };
-        }
-        grouped[t.date].transactions.push(t);
-        if (t.type === 'income') grouped[t.date].dailyIncome += t.amount;
-        else grouped[t.date].dailyExpense += t.amount;
-    });
-
-    return {
-        stats,
-        grouped,
-        dates: Object.keys(grouped).sort((a, b) => new Date(b).getTime() - new Date(a).getTime())
-    };
-  }, [transactions, monthStr]);
-
-  const getCategory = (id: string) => categories.find(c => c.id === id) || categories[0];
-
-  return (
-    <div className="flex flex-col h-full animate-slide-up">
-      
-      {/* Header Section */}
-      <div className="flex flex-col gap-6 mb-8 px-2">
-         
-         {/* Row 1: Date & Navigation */}
-         <div className="flex items-center justify-between">
-             {/* Left: Date (Interactive) */}
-             <div className="relative group cursor-pointer">
-                <div className="text-4xl font-light tracking-tight text-primary whitespace-nowrap flex items-baseline gap-2 pointer-events-none">
-                   {month}月 <span className="text-xl text-secondary font-normal">{year}</span>
-                </div>
-                {/* Invisible Date Picker Overlay */}
-                <input 
-                   type="month"
-                   value={monthStr}
-                   onChange={(e) => {
-                       if (e.target.value) {
-                           const [y, m] = e.target.value.split('-').map(Number);
-                           setCurrentDate(new Date(y, m - 1, 1));
-                       }
-                   }}
-                   className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-                   title="选择日期"
-                />
-             </div>
-
-             {/* Right: Navigation Arrows */}
-             <div className="flex gap-2">
-                 <button onClick={() => changeMonth(-1)} className="p-2 text-zinc-400 hover:text-primary transition-colors hover:bg-surface rounded-full border border-transparent hover:border-border">
-                     <ChevronLeft className="w-6 h-6" />
-                 </button>
-                 <button onClick={() => changeMonth(1)} className="p-2 text-zinc-400 hover:text-primary transition-colors hover:bg-surface rounded-full border border-transparent hover:border-border">
-                     <ChevronRight className="w-6 h-6" />
-                 </button>
-             </div>
-         </div>
-
-         {/* Row 2: Stats (Moved below for better mobile layout) */}
-         <div className="flex items-center gap-12">
-            <div className="flex flex-col">
-                <span className="text-xs text-secondary uppercase tracking-wider mb-1">支出</span>
-                <span className="font-semibold text-primary text-2xl">¥{monthlyData.stats.expense.toFixed(2)}</span>
-            </div>
-            <div className="flex flex-col">
-                <span className="text-xs text-secondary uppercase tracking-wider mb-1">收入</span>
-                <span className="font-semibold text-primary text-2xl">¥{monthlyData.stats.income.toFixed(2)}</span>
-            </div>
-         </div>
-         
-      </div>
-
-      {/* Transaction List */}
-      <div className="flex-1 overflow-y-auto pb-24 space-y-8 scroll-smooth">
-        {monthlyData.dates.length === 0 ? (
-            <div className="flex flex-col items-center justify-center py-20 text-zinc-300">
-              <Ban className="w-16 h-16 mb-4 opacity-20" />
-              <p className="font-light text-lg">本月无记录</p>
-            </div>
-        ) : (
-            monthlyData.dates.map(dateKey => {
-                const dayData = monthlyData.grouped[dateKey];
-                const dateObj = new Date(dateKey);
-                const day = dateObj.getDate();
-                const weekday = dateObj.toLocaleDateString('zh-CN', { weekday: 'short' });
-
-                return (
-                    <div key={dateKey} className="group">
-                        <div className="flex items-end justify-between px-2 mb-4 border-b border-dashed border-border pb-2">
-                            <div className="flex items-baseline gap-2">
-                                <span className="text-2xl font-bold text-primary">{day}</span>
-                                <span className="text-sm text-secondary">{weekday}</span>
-                            </div>
-                            <div className="text-xs text-zinc-400 font-mono">
-                               {dayData.dailyExpense > 0 && `-${dayData.dailyExpense.toFixed(0)} `}
-                               {dayData.dailyIncome > 0 && `+${dayData.dailyIncome.toFixed(0)}`}
-                            </div>
-                        </div>
-
-                        <div className="space-y-4">
-                            {dayData.transactions.map(t => {
-                                const category = getCategory(t.categoryId);
-                                const Icon = getIconComponent(category?.icon || 'MoreHorizontal');
-                                return (
-                                    <div
-                                      key={t.id}
-                                      onClick={() => onEdit(t)}
-                                      className="px-3 py-3 flex items-center justify-between cursor-pointer hover:bg-surface rounded-xl transition-colors -mx-2"
-                                    >
-                                        <div className="flex items-center gap-5 overflow-hidden">
-                                            <div className="text-primary opacity-80">
-                                                <Icon className="w-6 h-6" strokeWidth={1.5} />
-                                            </div>
-                                            <div className="min-w-0 flex flex-col gap-0.5">
-                                                <div className="flex items-center gap-2 flex-wrap">
-                                                  <p className="text-base font-medium text-primary truncate">{category?.name}</p>
-                                                  {t.needsReview && (
-                                                    <span className="text-[11px] px-2 py-0.5 rounded-full bg-amber-100 text-amber-700">待复核</span>
-                                                  )}
-                                                </div>
-                                                {t.note && <p className="text-xs text-zinc-400 truncate max-w-[180px]">{t.note}</p>}
-                                                {t.pickupCode && (
-                                                  <p className="text-xs font-semibold text-primary truncate max-w-[180px]">取餐码 {t.pickupCode}</p>
-                                                )}
-                                                {t.merchantName && t.createdBy === 'screenshot_capture' && (
-                                                  <p className="text-xs text-zinc-300 truncate max-w-[180px]">{t.merchantName}</p>
-                                                )}
-                                            </div>
-                                        </div>
-                                        <span className={`font-medium text-base tabular-nums tracking-tight ${
-                                            t.type === 'income' ? 'text-success' : 'text-primary'
-                                        }`}>
-                                            {t.type === 'income' ? '+' : '-'} {t.amount.toFixed(2)}
-                                        </span>
-                                    </div>
-                                );
-                            })}
-                        </div>
-                    </div>
-                );
-            })
-        )}
-      </div>
+export default function Dashboard({ transactions, categories, onEdit }: DashboardProps) {
+  const [date, setDate] = useState(() => new Date());
+  const month = toLocalDateKey(date).slice(0, 7);
+  const bills = useMemo(() => transactions.filter(t => billDate(t.date).startsWith(month))
+    .sort((a, b) => b.date.localeCompare(a.date)), [transactions, month]);
+  const totals = sumBills(bills);
+  return <div className="animate-slide-up space-y-4">
+    <PeriodPicker date={date} onChange={setDate} />
+    <div className="grid grid-cols-2 gap-3 rounded-2xl bg-surface p-4">
+      <div><p className="text-xs text-secondary">支出</p><p className="break-all text-xl font-bold">¥{totals.expense.toFixed(2)}</p></div>
+      <div><p className="text-xs text-secondary">收入</p><p className="break-all text-xl font-bold text-success">¥{totals.income.toFixed(2)}</p></div>
     </div>
-  );
-};
-
-export default Dashboard;
+    <BillList transactions={bills} categories={categories} onEdit={onEdit} />
+  </div>;
+}

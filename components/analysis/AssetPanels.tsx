@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { CalendarClock, Plus, ReceiptText, Trash2, X } from 'lucide-react';
 import type { AnalysisProps } from '../Analysis';
+import { DateField, dateLabel } from '../PeriodPicker';
 import { cancelPendingAssetTrade } from '../../services/assetTransactions';
 import type { AssetQuote, AssetType, AssetHolding, AssetRecurringPlan, AssetRecurringFrequency, AssetCurrency, AssetTradeRecord } from '../../types';
 import { getAssetCurrency, getAssetDisplayName, toLocalDateKey } from '../../services/assetEngine';
@@ -29,7 +30,7 @@ export const formatAssetKind = (asset: { assetType: AssetType; market?: AssetHol
 
 const Meta = ({ label, value, tone }: { label: string; value: string; tone?: 'positive' | 'negative' }) => (
   <div>
-    <p className="text-zinc-400 mb-1">{label}</p>
+    <p className="text-secondary mb-1">{label}</p>
     <p className={`font-medium ${tone === 'positive' ? 'text-danger' : tone === 'negative' ? 'text-success' : 'text-primary'}`}>{value}</p>
   </div>
 );
@@ -60,7 +61,7 @@ export const TradeRecordsPanel = ({ records, onUpdateCash, onClose }: {
 
   return (
     <div className="fixed inset-0 bg-black/30 flex items-end justify-center" style={{ zIndex: 100 }}>
-      <div role="dialog" aria-modal="true" aria-label="交易记录" className="w-full max-w-2xl max-h-[calc(100dvh-4rem)] bg-white rounded-t-3xl flex flex-col overflow-hidden">
+      <div role="dialog" aria-modal="true" aria-label="交易记录" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }} className="w-full max-w-2xl max-h-[calc(100dvh-4rem)] bg-white rounded-t-3xl flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-6 pt-6 pb-4 border-b border-border">
           <h2 className="text-lg font-semibold text-primary">交易记录</h2>
           <button type="button" onClick={onClose} className="text-sm font-semibold text-secondary">
@@ -69,7 +70,7 @@ export const TradeRecordsPanel = ({ records, onUpdateCash, onClose }: {
         </div>
         <div className="flex-1 overflow-y-auto px-6 py-4 space-y-3">
           {sortedRecords.length === 0 ? (
-            <div className="h-40 flex items-center justify-center text-sm text-zinc-300">暂无记录</div>
+            <div className="h-40 flex items-center justify-center text-sm text-secondary">暂无记录</div>
           ) : (
             sortedRecords.map((record) => (
               <div key={record.id} className="rounded-2xl border border-border bg-white p-4">
@@ -81,9 +82,9 @@ export const TradeRecordsPanel = ({ records, onUpdateCash, onClose }: {
                       <span className="text-xs text-secondary">{formatAssetKind(record)} · {record.code}</span>
                     </div>
                     <p className="text-sm font-semibold text-primary truncate mt-1">{record.name || record.code}</p>
-                    <p className="text-xs text-zinc-400 mt-1">{formatDateTime(record.occurredAt)}</p>
+                    <p className="text-xs text-secondary mt-1">{formatDateTime(record.occurredAt)}</p>
                   </div>
-                  <div className="text-right flex-shrink-0">
+                  <div className="max-w-[50%] break-all text-right">
                     <p className="text-sm font-semibold text-primary">{record.status === 'pending' && record.inputMode === 'shares' ? '金额待确认' : formatAssetMoney(getAssetTradeCashAmount(record), getAssetCurrency(record))}</p>
                     <p className="text-xs text-secondary mt-1">
                       {record.status === 'pending' && record.inputMode !== 'shares' ? '份额待确认' : `${record.shares.toFixed(4)}份`}
@@ -96,13 +97,13 @@ export const TradeRecordsPanel = ({ records, onUpdateCash, onClose }: {
                   <Meta label="状态" value={record.status === 'pending' ? '待成交' : '已成交'} />
                 </div>
                 {editingId === record.id ? (
-                  <form className="mt-4 space-y-2" onSubmit={(event) => {
+                  <form className="mt-4 space-y-2" ref={node => { node?.scrollIntoView({ block: 'nearest' }); }} onSubmit={(event) => {
                     event.preventDefault();
                     const amount = readOptionalAmount(cashInput);
                     if (amount === null || !Number.isFinite(amount) || amount < 0) { alert('请检查实际金额'); return; }
                     void save(record.id, amount);
                   }}>
-                    <Field label={getAssetCurrency(record) === 'USD' ? '实际金额（美元）' : '实际金额（人民币）'} value={cashInput} onChange={setCashInput} inputMode="decimal" />
+                    <Field money label={getAssetCurrency(record) === 'USD' ? '实际金额（美元）' : '实际金额（人民币）'} value={cashInput} onChange={setCashInput} inputMode="decimal" />
                     <div className="flex justify-end gap-4 text-sm">
                       <button type="button" disabled={saving} onClick={() => setEditingId('')} className="py-2 text-secondary">取消</button>
                       <button type="submit" disabled={saving} className="py-2 font-semibold">保存</button>
@@ -268,15 +269,16 @@ export const RecurringPlansPanel = ({
 
   return (
     <div className="fixed inset-0 bg-black/30 flex items-end justify-center" style={{ zIndex: 100 }}>
-      <div className="w-full max-w-2xl max-h-[calc(100dvh-4rem)] bg-white rounded-t-3xl flex flex-col overflow-hidden">
+      <div role="dialog" aria-modal="true" aria-label="定投管理" style={{ paddingBottom: 'env(safe-area-inset-bottom)' }} className="w-full max-w-2xl max-h-[calc(100dvh-4rem)] bg-white rounded-t-3xl flex flex-col overflow-hidden">
         <div className="flex items-center justify-between px-6 pt-6 pb-4 border-b border-border">
-          <h2 className="text-lg font-semibold text-primary">定投管理</h2>
-          <button type="button" onClick={onClose} className="text-sm font-semibold text-secondary">
-            关闭
-          </button>
+          <h2 className="text-lg font-semibold text-primary">{draft ? (draft.existingId ? '编辑计划' : '新增计划') : '定投管理'}</h2>
+          {draft ? <div className="flex items-center gap-4 text-sm font-semibold">
+            <button type="button" onClick={() => setDraft(null)} className="h-11 text-secondary">取消</button>
+            <button type="submit" form="recurring-plan" className="h-11 rounded-xl bg-primary px-4 text-white">保存</button>
+          </div> : <button type="button" onClick={onClose} className="h-11 text-sm font-semibold text-secondary">关闭</button>}
         </div>
         <div className="flex-1 overflow-y-auto px-6 py-4 space-y-4">
-          <div className="grid grid-cols-3 gap-2">
+          {!draft && <><div className="grid grid-cols-3 gap-2">
             <RecurringSummaryCard label="计划" value={String(planRows.length)} />
             <RecurringSummaryCard label="开启" value={String(enabledCount)} />
             <RecurringSummaryCard label="待执行" value={String(dueCount)} />
@@ -284,9 +286,9 @@ export const RecurringPlansPanel = ({
           <div className="rounded-2xl border border-border bg-surface/40 p-4 flex items-center justify-between gap-3">
             <div>
               <p className="text-xs text-secondary mb-1">最近定投</p>
-              <p className="text-base font-semibold text-primary">{nearestDate}</p>
+              <p className="text-base font-semibold text-primary">{dateLabel(nearestDate)}</p>
             </div>
-            {holdingsWithoutPlan.length > 0 && !draft && (
+            {holdingsWithoutPlan.length > 0 && (
               <button
                 type="button"
                 onClick={startCreate}
@@ -295,12 +297,12 @@ export const RecurringPlansPanel = ({
                 新增计划
               </button>
             )}
-          </div>
+          </div></>}
 
           {draft && (
-            <form onSubmit={saveDraft} className="rounded-2xl border border-border bg-white p-4 space-y-4">
+            <form id="recurring-plan" onSubmit={saveDraft} className="space-y-4">
               <div className="flex items-center justify-between">
-                <h3 className="text-sm font-semibold text-primary">{draft.existingId ? '编辑计划' : '新增计划'}</h3>
+                <h3 className="text-sm font-semibold text-primary">定投状态</h3>
                 <button
                   type="button"
                   onClick={() => setDraft((previous) => previous ? { ...previous, enabled: !previous.enabled } : previous)}
@@ -329,7 +331,7 @@ export const RecurringPlansPanel = ({
                 </label>
               )}
 
-              <Field label="定投金额" value={draft.amount} onChange={(value) => setDraft((previous) => previous ? { ...previous, amount: value } : previous)} inputMode="decimal" />
+              <Field money label="定投金额" value={draft.amount} onChange={(value) => setDraft((previous) => previous ? { ...previous, amount: value } : previous)} inputMode="decimal" />
               <label className="block">
                 <span className="block text-xs text-secondary mb-2">频率</span>
                 <div className="flex bg-surface p-1 rounded-xl border border-border">
@@ -349,26 +351,14 @@ export const RecurringPlansPanel = ({
               </label>
               <label className="block">
                 <span className="block text-xs text-secondary mb-2">下次定投</span>
-                <input
-                  type="date"
-                  value={draft.nextDueDate}
-                  onChange={(event) => setDraft((previous) => previous ? { ...previous, nextDueDate: event.target.value } : previous)}
-                  className="w-full h-12 rounded-xl border border-border px-4 text-primary outline-none focus:border-primary"
-                />
+                <DateField label="下次定投" value={draft.nextDueDate}
+                  onChange={nextDueDate => setDraft(previous => previous ? { ...previous, nextDueDate } : previous)} />
               </label>
-              <div className="grid grid-cols-2 gap-3">
-                <button type="button" onClick={() => setDraft(null)} className="h-10 rounded-xl border border-border text-primary font-semibold">
-                  取消
-                </button>
-                <button type="submit" className="h-10 rounded-xl bg-primary text-white font-semibold">
-                  保存
-                </button>
-              </div>
             </form>
           )}
 
-          {planRows.length === 0 ? (
-            <div className="h-40 flex flex-col items-center justify-center text-sm text-zinc-300">
+          {draft ? null : planRows.length === 0 ? (
+            <div className="h-40 flex flex-col items-center justify-center text-sm text-secondary">
               <p>{fundHoldings.length > 0 ? '暂无计划' : '暂无基金持仓'}</p>
             </div>
           ) : (
@@ -391,7 +381,7 @@ export const RecurringPlansPanel = ({
                     <div className="grid grid-cols-3 gap-3 mt-4 text-xs">
                       <Meta label="金额" value={`¥${plan.amount.toFixed(2)}`} />
                       <Meta label="频率" value={formatRecurringFrequency(plan.frequency)} />
-                      <Meta label="下次" value={plan.nextDueDate} />
+                      <Meta label="下次" value={dateLabel(plan.nextDueDate)} />
                     </div>
                     <div className="grid grid-cols-3 gap-2 mt-4">
                       <button type="button" onClick={() => startEdit(plan)} className="h-9 rounded-xl border border-border text-sm font-semibold text-primary">
@@ -456,19 +446,26 @@ export const Field = ({
   value,
   onChange,
   inputMode,
+  money = false,
 }: {
   label: string;
   value: string;
   onChange: (value: string) => void;
   inputMode?: React.HTMLAttributes<HTMLInputElement>['inputMode'];
-}) => (
-  <label className="block">
+  money?: boolean;
+}) => {
+  const [focused, setFocused] = useState(false);
+  // 仅格式化展示，保留输入值和原始成本精度。
+  const formatted = money && !focused && value.trim() && Number.isFinite(Number(value));
+  return <label className="block">
     <span className="block text-xs text-secondary mb-2">{label}</span>
     <input
-      value={value}
+      value={formatted ? Number(value).toFixed(2) : value}
+      onFocus={() => setFocused(true)}
+      onBlur={() => setFocused(false)}
       onChange={(event) => onChange(event.target.value)}
       inputMode={inputMode}
       className="w-full h-12 rounded-xl border border-border px-4 text-primary outline-none focus:border-primary"
     />
-  </label>
-);
+  </label>;
+};

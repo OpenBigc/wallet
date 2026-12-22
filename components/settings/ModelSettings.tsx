@@ -69,17 +69,12 @@ const ModelSettings: React.FC<ModelSettingsProps> = ({ llmConfig, onUpdateLLMCon
   };
 
   return (
-    <details className="rounded-2xl border border-border">
-      <summary className="flex cursor-pointer items-center justify-between gap-3 px-4 py-4 text-sm font-semibold text-primary">
-        识别模型<span className="text-xs font-normal text-secondary">{llmConfigured ? '已配置' : '未配置'}</span>
-      </summary>
-      <div className="border-t border-border p-4">
-        <div className="pt-2">
+    <div>
           <div className="flex flex-col gap-4">
             <div className="grid gap-4">
               <ConfigField label="API 密钥">
                 <input
-                  type="password"
+                  type="password" autoComplete="off" spellCheck={false}
                   value={llmConfig.apiKey}
                   onChange={(event) => onUpdateLLMConfig({ ...llmConfig, apiKey: event.target.value })}
                   placeholder="sk-..."
@@ -109,7 +104,7 @@ const ModelSettings: React.FC<ModelSettingsProps> = ({ llmConfig, onUpdateLLMCon
               </div>
             </div>
 
-            <div className="rounded-3xl border border-border bg-surface/40 p-4">
+            <div className="border-t border-border pt-4">
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-semibold text-primary">模型连通性测试</span>
@@ -164,7 +159,7 @@ const ModelSettings: React.FC<ModelSettingsProps> = ({ llmConfig, onUpdateLLMCon
             </button>
 
             {isAdvancedConfigOpen && (
-              <div className="space-y-4 rounded-3xl border border-border bg-surface/30 p-4">
+              <div className="space-y-4">
                 <ConfigField label="请求超时（毫秒）">
                   <input
                     type="number"
@@ -202,9 +197,7 @@ const ModelSettings: React.FC<ModelSettingsProps> = ({ llmConfig, onUpdateLLMCon
               </div>
             )}
           </div>
-        </div>
-      </div>
-    </details>
+    </div>
   );
 };
 

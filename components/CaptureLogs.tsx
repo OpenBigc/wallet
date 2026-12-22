@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { CheckCircle2, CircleAlert, ChevronDown, ChevronUp, Clock3 } from 'lucide-react';
 import { CaptureAttemptLog, Category, Transaction } from '../types';
+import { billSummary } from '../services/billDisplay';
 import { getRetryableCaptureLogIds } from './captureLogRetry';
 
 interface CaptureLogsProps {
@@ -44,9 +45,9 @@ const CaptureLogs: React.FC<CaptureLogsProps> = ({ logs, transactions, categorie
   return (
     <>
       {lastError && <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">{lastError}</p>}
-      <div className="overflow-hidden rounded-[28px] border border-zinc-200 bg-zinc-50/70 shadow-sm divide-y divide-zinc-200">
+      <div className="divide-y divide-border">
         {logs.length === 0 ? (
-          <div className="p-6 text-center text-sm text-zinc-400">暂无分析日志</div>
+          <div className="p-6 text-center text-sm text-secondary">暂无识别记录</div>
         ) : (
           logs.map((log) => {
             const relatedTransaction = log.transactionId ? transactionLookup.get(log.transactionId) : undefined;
@@ -57,7 +58,7 @@ const CaptureLogs: React.FC<CaptureLogsProps> = ({ logs, transactions, categorie
             const showRetryButton = isAndroidNative && retryableLogIds.has(log.id);
             const title = log.status === 'failed'
               ? log.failureReason || '截图识别失败'
-              : log.merchantName || log.summary || '截图识别';
+              : billSummary(relatedTransaction ?? { merchantName: log.merchantName, captureSummary: log.summary, pickupCode: log.pickupCode }) || '截图识别';
             const trigger = log.triggerType === 'automatic' ? '自动识别' : log.triggerType === 'manual' ? '手动识别' : '未记录';
             const rule = log.triggerRule === 'payment-page' ? '支付成功页' : log.triggerRule === 'remembered-page' ? '已记住的页面' : log.triggerRule;
             const detailLine = log.status === 'failed'
@@ -65,7 +66,7 @@ const CaptureLogs: React.FC<CaptureLogsProps> = ({ logs, transactions, categorie
               : `${new Date(log.capturedAt).toLocaleString('zh-CN')} · ${relatedCategory?.name || '已创建交易'}`;
 
             return (
-              <div key={log.id} className="px-5 py-4">
+              <div key={log.id} className="py-4">
                 <div className="flex items-start gap-3">
                   <button
                     type="button"
@@ -102,7 +103,7 @@ const CaptureLogs: React.FC<CaptureLogsProps> = ({ logs, transactions, categorie
                     <button
                       type="button"
                       onClick={() => setExpandedLogId((current) => (current === log.id ? null : log.id))}
-                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-zinc-400 transition-colors hover:bg-white hover:text-primary"
+                      className="inline-flex h-9 w-9 items-center justify-center rounded-xl text-secondary transition-colors hover:bg-white hover:text-primary"
                       aria-label={isExpanded ? '收起日志详情' : '展开日志详情'}
                     >
                       {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}

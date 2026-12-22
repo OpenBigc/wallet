@@ -46,7 +46,7 @@ public final class WalletDefaults {
         "如果 transactionType=expense，categoryId 必须且只能从这些支出分类中选择：{{expense_categories}}。\n" +
         "如果 transactionType=income，categoryId 必须且只能从这些收入分类中选择：{{income_categories}}。\n" +
         "只返回 JSON，不要输出 Markdown、解释或额外文本。返回格式固定为 {\"transactionType\":\"expense|income\",\"amount\":number,\"merchantName\":\"...\",\"occurredAt\":\"YYYY-MM-DD\",\"categoryId\":\"...\",\"note\":\"...\",\"pickupCode\":\"...\"}。";
-    private static final String DEFAULT_CAPTURE_PROMPT =
+    private static final String SEPARATE_MERCHANT_PROMPT =
         "你正在分析一张付款、收款或退款结果截图。\n" +
         "今天的本地日期是 {{today_date}}。在推断 occurredAt 时优先使用这个日期；只有截图里明确出现其他日期时，才使用截图中的日期。\n" +
         "你只能识别两种交易类型：expense 或 income。\n" +
@@ -233,6 +233,11 @@ public final class WalletDefaults {
         return object;
     }
 
+    private static final String DEFAULT_CAPTURE_PROMPT = SEPARATE_MERCHANT_PROMPT
+        .replace("note 只写一条简短备注，包含原来需要放在摘要里的关键信息，不要再额外输出 summary。",
+            "note 是唯一摘要，完整保留商户或交易对方、商品、用途、备注及其他交易信息，不要再额外输出 summary。")
+        .replace("\"merchantName\":\"...\",", "");
+
     private static String normalizeCapturePrompt(String capturePrompt) {
         String normalized = capturePrompt == null ? "" : capturePrompt.trim();
         if (
@@ -240,7 +245,8 @@ public final class WalletDefaults {
             LEGACY_CAPTURE_PROMPT.equals(normalized) ||
             PREVIOUS_DEFAULT_CAPTURE_PROMPT.equals(normalized) ||
             SUMMARY_CAPTURE_PROMPT.equals(normalized) ||
-            PICKUP_CODE_CAPTURE_PROMPT.equals(normalized)
+            PICKUP_CODE_CAPTURE_PROMPT.equals(normalized) ||
+            SEPARATE_MERCHANT_PROMPT.equals(normalized)
         ) {
             return DEFAULT_CAPTURE_PROMPT;
         }

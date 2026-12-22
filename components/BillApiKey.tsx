@@ -7,6 +7,20 @@ export default function BillApiKey({ accountId, disabled }: { accountId: string;
   const [active, setActive] = useState<boolean | null>(null);
   const [key, setKey] = useState('');
   const [copied, setCopied] = useState(false);
+  const [visible, setVisible] = useState(false);
+
+  useEffect(() => {
+    if (!visible) return;
+    const hide = () => setVisible(false);
+    const timeout = window.setTimeout(hide, 30000);
+    document.addEventListener('visibilitychange', hide);
+    window.addEventListener('blur', hide);
+    return () => {
+      window.clearTimeout(timeout);
+      document.removeEventListener('visibilitychange', hide);
+      window.removeEventListener('blur', hide);
+    };
+  }, [visible]);
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState('');
 
@@ -29,6 +43,7 @@ export default function BillApiKey({ accountId, disabled }: { accountId: string;
     setBusy(true);
     setError('');
     setKey('');
+    setVisible(false);
     setCopied(false);
     try {
       if (action === 'generate') {
@@ -43,9 +58,9 @@ export default function BillApiKey({ accountId, disabled }: { accountId: string;
         setActive(result.active);
         setKey(result.key ?? '');
       }
-    } catch (e) {
+    } catch {
       setActive(null);
-      setError(e instanceof Error ? e.message : '操作失败');
+      setError('密钥操作失败');
     } finally {
       setBusy(false);
     }
@@ -57,11 +72,12 @@ export default function BillApiKey({ accountId, disabled }: { accountId: string;
       <span className="text-sm text-secondary">{active === null ? (busy ? '读取中' : '') : active ? '已启用' : '未启用'}</span>
     </div>
     {error && <p role="alert" className="mt-2 text-sm text-danger">{error}</p>}
-    {key && <p className="mt-3 select-all break-all rounded-xl border border-border bg-surface px-3 py-2 font-mono text-sm text-primary">{key}</p>}
+    {key && <p className="mt-3 select-all break-all rounded-xl border border-border bg-surface px-3 py-2 font-mono text-sm text-primary">{visible ? key : '•••• •••• •••• ••••'}</p>}
     {active && !key && !busy && <p className="mt-2 text-xs text-secondary">更换旧密钥后可查看完整密钥。</p>}
     <div className="mt-3 flex flex-wrap gap-2">
       {active === null ? (!busy && <button disabled={disabled} className={buttonClass}
         onClick={() => void update('status')}>重试</button>) : <>
+        {key && <button disabled={disabled || busy} className={buttonClass} onClick={() => setVisible(!visible)}>{visible ? '隐藏' : '显示'}</button>}
         {key && <button disabled={disabled || busy} className={buttonClass} onClick={async () => {
           setError('');
           try { await Cloud.copyBillApiKey({ accountId, key }); setCopied(true); }
