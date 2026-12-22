@@ -445,7 +445,7 @@ const App: React.FC = () => {
   };
 
   const syncAssetQuotesForSnapshot = useCallback(
-    async (baseSnapshot: WalletSnapshot, force = false): Promise<boolean> => {
+    async (baseSnapshot: WalletSnapshot): Promise<boolean> => {
       // 只有当前快照的行情完整同步后，才能记为已完成。
       if (syncingAssetsRef.current) return false;
       const revision = webAssetRevision.current;
@@ -454,7 +454,7 @@ const App: React.FC = () => {
       try {
         const recurring = await processAssetRecurringPlans(baseSnapshot);
         const result = await refreshPortfolio(recurring.snapshot,
-          runningInAndroid ? syncNativeWeeklyAssetQuotes : syncWebWeeklyAssetQuotes, force);
+          runningInAndroid ? syncNativeWeeklyAssetQuotes : syncWebWeeklyAssetQuotes);
         if (webAssetRevision.current !== revision) return false;
         setAssetSyncNotice(result.failed ? '行情不全' : '');
         if (result.snapshot === baseSnapshot) return !result.failed;
@@ -654,8 +654,6 @@ const App: React.FC = () => {
     applySnapshot(nextSnapshot);
   };
 
-  const handleSyncAssetQuotes = useCallback((force: boolean) =>
-    syncAssetQuotesForSnapshot(buildCurrentSnapshot(), force), [buildCurrentSnapshot, syncAssetQuotesForSnapshot]);
 
   const handleAnalyzeAssetScreenshot = async (
     imageBase64: string,
@@ -766,7 +764,6 @@ const App: React.FC = () => {
   };
 
   const handleUpdateAppSettings = async (settings: AppSettings) => {
-    const fundQuoteSourceChanged = settings.fundQuoteSource !== appSettings.fundQuoteSource;
     const nextSnapshot = normalizeSnapshot({
       ...buildCurrentSnapshot(),
       appSettings: settings,
@@ -775,16 +772,10 @@ const App: React.FC = () => {
     if (runningInAndroid) {
       const savedSnapshot = await saveNativeSnapshot(nextSnapshot);
       applySnapshot(savedSnapshot);
-      if (fundQuoteSourceChanged) {
-        await syncAssetQuotesForSnapshot(savedSnapshot, true);
-      }
       return;
     }
 
     applySnapshot(nextSnapshot);
-    if (fundQuoteSourceChanged) {
-      await syncAssetQuotesForSnapshot(nextSnapshot, true);
-    }
   };
 
   const handleSetCashBalance = (amount: number) => handleUpdateAppSettings({
@@ -833,7 +824,6 @@ const App: React.FC = () => {
             onSaveAssetRecurringPlan={handleSaveAssetRecurringPlan}
             onDeleteAssetRecurringPlan={handleDeleteAssetRecurringPlan}
             assetSyncNotice={assetSyncNotice}
-            onSyncAssetQuotes={handleSyncAssetQuotes}
             onFetchTradeQuote={handleFetchTradeQuote}
             onAnalyzeAssetScreenshot={handleAnalyzeAssetScreenshot}
           />
@@ -930,9 +920,10 @@ const App: React.FC = () => {
                 setEditingTransaction(null);
                 setIsAddModalOpen(true);
               }}
-              className="flex h-14 w-14 flex-col items-center justify-center rounded-2xl bg-primary text-white active:scale-95"
+              aria-label="记账"
+              className="flex h-14 w-14 items-center justify-center rounded-full bg-primary text-white active:scale-95"
             >
-              <Plus className="w-6 h-6" /><span className="text-xs">记账</span>
+              <Plus className="w-7 h-7" />
             </button>
           </div>
 
@@ -957,6 +948,7 @@ const App: React.FC = () => {
 
 const NavButton = ({ active, onClick, icon: Icon, label }: { active: boolean; onClick: () => void; icon: typeof Wallet; label: string }) => (
   <button
+    aria-label={label}
     aria-current={active ? 'page' : undefined}
     onClick={onClick}
     className={`flex flex-col items-center justify-center w-full h-full transition-all duration-300 ${
@@ -964,7 +956,6 @@ const NavButton = ({ active, onClick, icon: Icon, label }: { active: boolean; on
     }`}
   >
     <Icon className="w-6 h-6" strokeWidth={active ? 2.5 : 2} />
-    <span className="mt-1 text-xs">{label}</span>
   </button>
 );
 

@@ -246,7 +246,7 @@ public final class CaptureProcessingEngine {
         for (String field : new String[]{result.getMerchantName(), result.getSummary(), result.getNote()}) {
             if (field != null && !field.trim().isEmpty()) parts.add(field.trim());
         }
-        return String.join(" · ", parts);
+        return String.join(" ", parts);
     }
 
 

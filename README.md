@@ -18,9 +18,9 @@
 
 ## 技术栈
 
-**前端/App**：React 19 · Vite 6 · TypeScript 5.8 · Capacitor 7 (Android) · Recharts · Lucide · Vitest
+**前端/App**：React 19 Vite 6 TypeScript 5.8 Capacitor 7 (Android) Recharts Lucide Vitest
 
-**云端**：Node.js 24 · Fastify · PostgreSQL 16 · Nginx (HTTPS)
+**云端**：Node.js 24 Fastify PostgreSQL 16 Nginx (HTTPS)
 
 **AI**：兼容 OpenAI `chat/completions` 的多模态模型（支持图片输入），接口与密钥在应用设置内配置。
 

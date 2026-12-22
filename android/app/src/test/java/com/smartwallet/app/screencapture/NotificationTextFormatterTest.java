@@ -21,7 +21,20 @@ public class NotificationTextFormatterTest {
             .put("note", "午饭")
             .put("amount", 18.6d);
 
-        assertEquals("午饭 · ¥18.60", NotificationTextFormatter.buildCaptureResultLine(transaction));
+        assertEquals("午饭 ¥18.60", NotificationTextFormatter.buildCaptureResultLine(transaction));
+    }
+
+    @Test
+    public void displaysLegacySummariesWithoutChangingTransaction() throws Exception {
+        JSONObject transaction = new JSONObject()
+            .put("note", "小店\u00b7午饭")
+            .put("captureSummary", "午饭  \u00b7  外带")
+            .put("amount", 18.6d);
+
+        assertEquals("小店 午饭 ¥18.60", NotificationTextFormatter.buildCaptureResultLine(transaction));
+        assertEquals("午饭 外带", NotificationTextFormatter.buildCaptureResultSummary(transaction));
+        assertEquals("小店\u00b7午饭", transaction.getString("note"));
+        assertEquals("午饭  \u00b7  外带", transaction.getString("captureSummary"));
     }
 
     @Test
@@ -44,6 +57,6 @@ public class NotificationTextFormatterTest {
         JSONObject transaction = new JSONObject()
             .put("amount", 0d);
 
-        assertEquals("自动记录 · ¥0.00", NotificationTextFormatter.buildCaptureResultLine(transaction));
+        assertEquals("自动记录 ¥0.00", NotificationTextFormatter.buildCaptureResultLine(transaction));
     }
 }

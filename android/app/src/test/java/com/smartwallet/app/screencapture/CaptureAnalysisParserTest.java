@@ -43,7 +43,7 @@ public class CaptureAnalysisParserTest {
         assertEquals("other_inc", result.getCategoryId());
         assertEquals("原路退款", result.getNote());
         assertEquals("退款到账 88.8 元", result.getSummary());
-        assertEquals("退款到账 · 退款到账 88.8 元 · 原路退款", CaptureProcessingEngine.resolveCaptureSummary(result));
+        assertEquals("退款到账 退款到账 88.8 元 原路退款", CaptureProcessingEngine.resolveCaptureSummary(result));
     }
 
     @Test

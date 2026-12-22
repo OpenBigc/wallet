@@ -118,7 +118,7 @@ const Settings: React.FC<SettingsProps> = (props) => {
             <ModelSettings llmConfig={props.llmConfig} onUpdateLLMConfig={props.onUpdateLLMConfig} onTestModelConfig={props.onTestModelConfig} />
           </SettingsPanel>
           <SettingsPanel id="automatic" title="自动识别" open={activeSection === 'automatic'} onToggle={toggleSection}
-            value={isAndroidNative ? `${autoCaptureLabel} · 无障碍${accessibilityLabel}` : '仅限 Android'}>
+            value={isAndroidNative ? `${autoCaptureLabel} 无障碍${accessibilityLabel}` : '仅限 Android'}>
             <AutoBookkeepingSettings
               settings={props.autoBookkeepingSettings}
               isAndroidNative={isAndroidNative}

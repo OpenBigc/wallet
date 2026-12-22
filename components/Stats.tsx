@@ -60,11 +60,11 @@ export default function Stats({ transactions, categories, onEdit }: StatsProps) 
     else day.setDate(day.getDate() + offset);
     const key = toLocalDateKey(day).slice(0, mode === 'year' ? 7 : 10);
     const label = mode === 'year' ? `${day.getFullYear()}年${day.getMonth() + 1}月` : dateLabel(key);
-    open(`${label} · ${trend === 'both' ? '收支' : types[trend]}`, t => billDate(t.date).startsWith(key) && (trend === 'both' || t.type === trend));
+    open(`${label} ${trend === 'both' ? '收支' : types[trend]}`, t => billDate(t.date).startsWith(key) && (trend === 'both' || t.type === trend));
   }
   function showSlice(index: number) {
     const slice = slices[index];
-    if (slice) open(`${slice.name} · ${types[chart]}`, t => t.type === chart && slice.ids.includes(t.categoryId));
+    if (slice) open(`${slice.name} ${types[chart]}`, t => t.type === chart && slice.ids.includes(t.categoryId));
   }
   if (detail) return <div className="space-y-4">
     <button className="flex min-h-11 items-center gap-2 font-semibold" aria-label="返回统计" onClick={() => {
@@ -77,18 +77,17 @@ export default function Stats({ transactions, categories, onEdit }: StatsProps) 
   return <div className="animate-slide-up space-y-4">
     <Switch labels={modeLabels} value={mode} change={setMode} />
     <PeriodPicker mode={mode} date={period.start} onChange={setDate} />
-    <section className="grid grid-cols-2 gap-3 rounded-2xl bg-surface p-4">
+    <section className="grid grid-cols-2 gap-3">
       <Metric label="总支出" value={money(data.totalExpense)} large />
       <Metric label="总收入" value={money(data.totalIncome)} large color="text-success" />
       {health && <>
-        <div className="col-span-2 border-t border-border" />
         <Metric label="净结余" value={money(health.netBalance)} color={health.netBalance < 0 ? 'text-danger' : 'text-success'} />
         <Metric label="储蓄率" value={`${health.savingsRate.toFixed(1)}%`} />
         <Metric label="日均支出" value={money(health.avgDailyExpense)} />
         <Metric label="支出增长" value={`${health.expenseGrowthRate > 0 ? '+' : ''}${health.expenseGrowthRate.toFixed(1)}%`} />
       </>}
     </section>
-    <section>
+    <section className="rounded-2xl border border-border bg-white p-4">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-1">
         <h3 className="font-semibold">收支趋势</h3>
         <Switch labels={{ ...types, both: '收支' }} value={trend} change={setTrend} />
@@ -116,7 +115,7 @@ export default function Stats({ transactions, categories, onEdit }: StatsProps) 
         </button>)}
       </div>
     </section>
-    <section className="border-t border-border pt-4">
+    <section className="rounded-2xl border border-border bg-white p-4">
       <div className="flex items-center justify-between">
         <h3 className="font-semibold">分类占比</h3>
         <Switch labels={types} value={chart} change={setChart} />
@@ -131,7 +130,7 @@ export default function Stats({ transactions, categories, onEdit }: StatsProps) 
             合计<strong className="max-w-[120px] break-all text-base text-primary">{money(total)}</strong>
           </div>
         </div>
-        {allCategories.map(slice => <button key={slice.ids[0]} onClick={() => open(`${slice.name} · ${types[chart]}`, t => t.type === chart && slice.ids.includes(t.categoryId))} className="flex min-h-11 w-full items-center gap-2 text-sm">
+        {allCategories.map(slice => <button key={slice.ids[0]} onClick={() => open(`${slice.name} ${types[chart]}`, t => t.type === chart && slice.ids.includes(t.categoryId))} className="flex min-h-11 w-full items-center gap-2 text-sm">
           <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: slice.color }} />
           <span className="flex-1 break-all text-left">{slice.name}
             <span className="mt-1 block h-1 overflow-hidden rounded-full bg-accent"><span className="block h-full" style={{ width: `${total ? slice.value / total * 100 : 0}%`, backgroundColor: slice.color }} /></span>
@@ -140,10 +139,10 @@ export default function Stats({ transactions, categories, onEdit }: StatsProps) 
         </button>)}
       </> : <p className="py-8 text-center text-sm text-secondary">本周期暂无数据</p>}
     </section>
-    <section className="border-t border-border pt-4">
+    <section className="rounded-2xl border border-border bg-white p-4">
       <h3 className="mb-2 font-semibold">支出排行</h3>
       {data.analysis?.topCategories.map((cat, i) => <button key={i} className="flex min-h-11 w-full items-center gap-3 text-sm"
-        onClick={() => open(`${cat.name} · 支出`, t => t.type === 'expense' && (categories.find(c => c.id === t.categoryId)?.name ?? '未知') === cat.name)}>
+        onClick={() => open(`${cat.name} 支出`, t => t.type === 'expense' && (categories.find(c => c.id === t.categoryId)?.name ?? '未知') === cat.name)}>
         <span>#{i + 1}</span><span className="flex-1 text-left">{cat.name}</span><span className="text-secondary">{cat.percentage.toFixed(1)}%</span><strong>{money(cat.amount)}</strong>
       </button>)}
       {!data.analysis?.topCategories.length && <p className="text-sm text-secondary">暂无支出</p>}
@@ -152,5 +151,8 @@ export default function Stats({ transactions, categories, onEdit }: StatsProps) 
 }
 
 function Metric({ label, value, large, color = 'text-primary' }: { label: string; value: string; large?: boolean; color?: string }) {
-  return <div><p className="text-xs text-secondary">{label}</p><p className={`break-all font-bold ${large ? 'text-xl' : 'text-base'} ${color}`}>{value}</p></div>;
+  return <div className="min-w-0 rounded-2xl border border-border bg-white p-3 tabular-nums">
+    <p className="text-xs text-secondary">{label}</p>
+    <p className={`mt-2 break-all font-bold ${large ? 'text-lg sm:text-xl' : 'text-base'} ${color}`}>{value}</p>
+  </div>;
 }

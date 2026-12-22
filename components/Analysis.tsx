@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ProfitAnalytics from './analysis/ProfitAnalytics';
 import { DateField } from './PeriodPicker';
-import { CalendarClock, Camera, ChevronDown, ChevronRight, ChevronUp, Eye, EyeOff, Plus, ReceiptText, RefreshCw, X } from 'lucide-react';
+import { CalendarClock, Camera, ChevronDown, ChevronRight, ChevronUp, Eye, EyeOff, Plus, ReceiptText, X } from 'lucide-react';
 
 import {
   AssetHolding,
@@ -58,7 +58,6 @@ export interface AnalysisProps {
   onSaveAssetRecurringPlan: (plan: Omit<AssetRecurringPlan, 'id' | 'createdAt' | 'updatedAt'>, existingId?: string) => Promise<void> | void;
   onDeleteAssetRecurringPlan: (id: string) => Promise<void> | void;
   assetSyncNotice: string;
-  onSyncAssetQuotes: (force: boolean) => Promise<boolean>;
   onFetchTradeQuote: (holding: AssetHolding) => Promise<AssetQuote | null>;
   onAnalyzeAssetScreenshot: (imageBase64: string) => Promise<{ summary: string; appliedCount: number }>;
 }
@@ -148,7 +147,7 @@ const emptyForm: AssetFormState = {
 };
 
 const formatPositionMeta = (holding: AssetHolding) =>
-  `${formatAssetKind(holding)}${getAssetCurrency(holding) === 'USD' ? '' : ` · ${holding.code}`}`;
+  `${formatAssetKind(holding)}${getAssetCurrency(holding) === 'USD' ? '' : ` ${holding.code}`}`;
 
 const formatFreedomDays = (days: number) => {
   if (days < 1) {
@@ -174,7 +173,6 @@ const Analysis: React.FC<AnalysisProps> = ({
   onSaveAssetRecurringPlan,
   onDeleteAssetRecurringPlan,
   assetSyncNotice,
-  onSyncAssetQuotes,
   onFetchTradeQuote,
   onAnalyzeAssetScreenshot,
 }) => {
@@ -183,7 +181,6 @@ const Analysis: React.FC<AnalysisProps> = ({
   const [positionSort, setPositionSort] = useState<PositionSort>(readPositionSort);
   const [adjustingOrder, setAdjustingOrder] = useState(false);
   const isReordering = positionSort.mode === 'custom' && adjustingOrder && assetHoldings.length > 1;
-  const isSyncing = assetSyncNotice === '行情同步中';
   const [form, setForm] = useState<AssetFormState>(emptyForm);
   const [costMode, setCostMode] = useState<'total' | 'average'>('total');
   const [isSaving, setIsSaving] = useState(false);
@@ -278,7 +275,7 @@ const Analysis: React.FC<AnalysisProps> = ({
       month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit',
     })}` : '行情时间未知';
   }, [positions, needsExchangeRate, assetQuoteCache, assetSyncNotice]);
-  const lastWeekEnd = getLastCompletedWeekEnd();
+  const lastWeekEnd = assetQuoteCache.find(q => q.assetType === 'index' && q.code === '000001')?.periodEnd || getLastCompletedWeekEnd();
   const displayPerformanceHistory = useMemo(
     () => aggregateWeeklyPerformanceHistory(assetPerformanceHistory, lastWeekEnd),
     [assetPerformanceHistory, lastWeekEnd],
@@ -293,9 +290,6 @@ const Analysis: React.FC<AnalysisProps> = ({
     [assetRecurringPlans, editingId],
   );
 
-  useEffect(() => {
-    if (hasQuotesToSync) void onSyncAssetQuotes(false);
-  }, []);
 
   const openAddForm = () => {
     setCostMode('total');
@@ -547,11 +541,9 @@ const Analysis: React.FC<AnalysisProps> = ({
             </button>
           </div>
           {hasQuotesToSync && (
-            <button type="button" onClick={() => void onSyncAssetQuotes(true)} disabled={isSyncing} aria-label="刷新行情"
-              className="-mr-2 flex min-h-11 items-center gap-1.5 rounded-xl px-2 text-xs text-secondary active:bg-accent">
-              <span role="status">{isSyncing ? assetSyncNotice : quoteStatus}</span>
-              <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${isSyncing ? 'animate-spin' : ''}`} />
-            </button>
+            <div role="status" className="text-right text-xs text-secondary">
+              <p>{quoteStatus}</p><p>每月 1 日自动更新</p>
+            </div>
           )}
         </div>
         <p className="break-all text-[clamp(1.75rem,8vw,2.5rem)] font-bold leading-tight tracking-tight text-primary">
@@ -572,7 +564,7 @@ const Analysis: React.FC<AnalysisProps> = ({
             <p className="text-xs text-secondary">{displayValue(`${summary.totalProfitRate.toFixed(1)}%`)}</p>
           </div>
           <div className="border-l border-border pl-4">
-            <p className="text-xs text-secondary">上周收益</p>
+            <p className="text-xs text-secondary">周收益 {lastWeekEnd.slice(5).replace('-', '/')}</p>
             <p className={`mt-1 break-all text-lg font-semibold ${profitColor(lastWeekPerformance?.dailyProfit)}`}>
               {displayValue(lastWeekPerformance ? formatSignedAssetMoney(lastWeekPerformance.dailyProfit, 'CNY') : '暂无')}
             </p>
@@ -592,7 +584,7 @@ const Analysis: React.FC<AnalysisProps> = ({
       <details className="group rounded-2xl border border-border bg-surface px-4 tabular-nums">
         <summary className="cursor-pointer list-none py-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
           <span className="flex items-center gap-2">
-            <span className="mr-auto">财务自由 · FIRE</span>
+            <span className="mr-auto">财务自由 FIRE</span>
             <span className="group-open:hidden">{displayValue(freedomProgress)}</span>
             <ChevronDown className="h-4 w-4 shrink-0 text-secondary group-open:rotate-180" />
           </span>
@@ -758,7 +750,7 @@ const Analysis: React.FC<AnalysisProps> = ({
               {editingHolding ? (
                 <div className="space-y-1">
                   <p className="text-base font-semibold text-primary">{getAssetDisplayName(editingHolding, positions.find(position => position.holding.id === editingId)?.quote)}</p>
-                  <p className="text-xs text-secondary">{getAssetCurrency(editingHolding) === 'USD' ? '' : `${editingHolding.code} · `}{formatAssetKind(editingHolding)}</p>
+                  <p className="text-xs text-secondary">{getAssetCurrency(editingHolding) === 'USD' ? '' : `${editingHolding.code} `}{formatAssetKind(editingHolding)}</p>
                 </div>
               ) : <>
               <div className="flex bg-surface p-1 rounded-xl border border-border">
@@ -889,7 +881,7 @@ const Analysis: React.FC<AnalysisProps> = ({
       )}
 
       {isCashBalanceOpen && createPortal(
-        <CashBalanceForm onSave={onSetCashBalance} onClose={() => setIsCashBalanceOpen(false)} />,
+        <CashBalanceForm initialBalance={cashValue} onSave={onSetCashBalance} onClose={() => setIsCashBalanceOpen(false)} />,
         document.body,
       )}
 
@@ -914,11 +906,12 @@ const Analysis: React.FC<AnalysisProps> = ({
 };
 
 
-const CashBalanceForm = ({ onSave, onClose }: {
+const CashBalanceForm = ({ initialBalance, onSave, onClose }: {
+  initialBalance: number | null;
   onSave: AnalysisProps['onSetCashBalance'];
   onClose: () => void;
 }) => {
-  const [value, setValue] = useState('');
+  const [value, setValue] = useState(() => initialBalance?.toFixed(2) ?? '');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -931,6 +924,7 @@ const CashBalanceForm = ({ onSave, onClose }: {
       return;
     }
 
+    if (initialBalance !== null && amount === Number(initialBalance.toFixed(2))) return onClose();
     setSaving(true);
     setError('');
     try {

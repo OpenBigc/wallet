@@ -12,7 +12,13 @@ const key = (item: AssetHolding | AssetQuote) => `${item.assetType}:${item.code}
 export async function refreshPortfolio(snapshot: WalletSnapshot, fetchWeek: FetchWeek, force = false, now = new Date()) {
   const { assetHoldings, appSettings, transactions, assetTradeRecords } = snapshot;
   const journal = recordPortfolio(snapshot.portfolioJournal, assetHoldings, toLocalDateKey(now));
-  const weekEnd = getLastCompletedWeekEnd(now);
+  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  const cutoff = getLastCompletedWeekEnd(monthStart);
+  // 升级当月已有更近的有效行情时，不把持仓价格回退到月初。
+  const latest = getLastCompletedWeekEnd(now);
+  const weekEnd = snapshot.assetQuoteCache.reduce((end, quote) =>
+    quote.periodEnd && quote.periodEnd > end && quote.periodEnd <= latest && !quote.error && quote.price > 0
+      ? quote.periodEnd : end, cutoff);
   const usd = Boolean(calculateCashBalance(transactions, assetTradeRecords, appSettings.cashBalanceSetting)?.USD);
   let cache = snapshot.assetQuoteCache;
   let history = snapshot.assetPerformanceHistory;
@@ -32,10 +38,12 @@ export async function refreshPortfolio(snapshot: WalletSnapshot, fetchWeek: Fetc
   };
   const basis = missing(weekEnd) ? portfolioAt(journal, weekEnd) : [];
   const targets = [...new Map([...basis, ...assetHoldings].map(h => [key(h), h])).values()];
-  if ((targets.length || usd) && (force || !isAssetQuoteCacheCurrent(targets, cache, weekEnd, usd))) {
+  const refreshedThisMonth = (quotes: AssetQuote[]) => isAssetQuoteCacheCurrent(targets,
+    quotes.filter(q => !q.error && Date.parse(q.syncedAt) >= monthStart.getTime()), weekEnd, usd);
+  if ((targets.length || usd) && (force || !refreshedThisMonth(cache))) {
     const quotes = await fetch(targets, weekEnd, usd);
     const merged = mergeWeeklyAssetQuotes(cache, quotes, weekEnd);
-    if (!isAssetQuoteCacheCurrent(targets, merged, weekEnd, usd)) failed = true;
+    if (!refreshedThisMonth(merged)) failed = true;
     if (JSON.stringify(cache) !== JSON.stringify(merged)) cache = merged;
     const names = new Map(quotes.filter(q => !q.error && q.name.trim()).map(q => [key(q), q]));
     holdings = assetHoldings.map(h => {

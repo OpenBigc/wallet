@@ -6,6 +6,7 @@ import android.database.sqlite.*;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.time.ZonedDateTime;
 import java.util.UUID;
 import org.json.*;
 import static com.smartwallet.app.data.SyncDocument.*;
@@ -108,10 +109,37 @@ public final class WalletDatabase extends SQLiteOpenHelper {
         JSONObject clean=copy(document);clean.remove("localRevision");clean.remove("cloudAccountId");
         put(clean,"storeVersion",2);put(clean,"migratedFromWebStorage",true);
         PortfolioJournal.record(clean,new java.text.SimpleDateFormat("yyyy-MM-dd",java.util.Locale.ROOT).format(new java.util.Date()));
+        writeRevision(db,account,clean);
+    }
+    private void writeRevision(SQLiteDatabase db,String account,JSONObject clean) {
         long revision=number(account,"local_revision")+1;
         String encoded=secure.encode(clean);
         ContentValues v=new ContentValues();v.put("document",encoded);v.put("local_revision",revision);
         db.update("accounts",v,"account=?",new String[]{account});snapshotRecord(db,account,revision,encoded);
+    }
+    synchronized MonthlyQuotes monthlyQuoteRequest() {
+        String account=activeAccount();
+        if(!exists(account) || number(account,"suspended")!=0 || pendingRestore(account)!=null)return null;
+        return new MonthlyQuotes(account,readDocument(getReadableDatabase(),account),ZonedDateTime.now());
+    }
+    synchronized boolean mergeMonthlyQuotes(MonthlyQuotes request,JSONArray quotes) {
+        String account=request.account;
+        if(!account.equals(activeAccount()) || number(account,"suspended")!=0 || pendingRestore(account)!=null)return false;
+        SQLiteDatabase db=getWritableDatabase();db.beginTransaction();
+        boolean complete;
+        try {
+            JSONObject document=readDocument(db,account);
+            MonthlyQuotes latest=new MonthlyQuotes(account,document,ZonedDateTime.now());
+            JSONArray merged=latest.merge(request,quotes);
+            if(merged==null)return latest.missing.isEmpty();
+            // 只更新本地行情和修订号，不记录持仓变动，不生成上传操作。
+            put(document,"assetQuoteCache",merged);
+            writeRevision(db,account,document);
+            complete=latest.missing.isEmpty();
+            db.setTransactionSuccessful();
+        }finally{db.endTransaction();}
+        com.smartwallet.app.CloudSyncPlugin.changed();
+        return complete;
     }
     private JSONObject revisionDocument(String account,long revision) {
         try(Cursor c=getReadableDatabase().rawQuery("SELECT document FROM snapshots WHERE account=? AND revision=?",new String[]{account,String.valueOf(revision)})) {

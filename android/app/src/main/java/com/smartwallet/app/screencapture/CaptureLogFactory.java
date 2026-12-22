@@ -67,7 +67,7 @@ public class CaptureLogFactory {
         CaptureAnalysisResult result = outcome.getResult();
         String summary = result.getNote();
         if (!result.getSummary().isEmpty() && !result.getSummary().equals(summary)) {
-            summary = summary.isEmpty() ? result.getSummary() : summary + " · " + result.getSummary();
+            summary = summary.isEmpty() ? result.getSummary() : summary + " " + result.getSummary();
         }
         safePut(log, "summary", summary.isEmpty() ? outcome.getFailureReason() : summary);
         safePut(log, "merchantName", result.getMerchantName());

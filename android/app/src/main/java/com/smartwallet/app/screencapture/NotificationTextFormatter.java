@@ -31,23 +31,23 @@ final class NotificationTextFormatter {
         if (summary == null) {
             return "持仓已更新";
         }
-        String trimmed = summary.trim();
+        String trimmed = displaySummary(summary);
         return trimmed.isEmpty() ? "持仓已更新" : trimmed;
     }
 
     static String buildCaptureResultLine(JSONObject transaction) {
-        String merchantLabel = transaction.optString("merchantName", "").trim();
+        String merchantLabel = displaySummary(transaction.optString("merchantName", ""));
         if (merchantLabel.isEmpty()) {
-            merchantLabel = transaction.optString("note", "").trim();
+            merchantLabel = displaySummary(transaction.optString("note", ""));
         }
         if (merchantLabel.isEmpty()) {
             merchantLabel = "自动记录";
         }
-        return merchantLabel + " · " + formatAmount(transaction.optDouble("amount", 0d));
+        return merchantLabel + " " + formatAmount(transaction.optDouble("amount", 0d));
     }
 
     static String buildCaptureResultSummary(JSONObject transaction) {
-        String summary = transaction.optString("captureSummary", "").trim();
+        String summary = displaySummary(transaction.optString("captureSummary", ""));
         return summary.isEmpty() ? buildCaptureResultLine(transaction) : summary;
     }
 
@@ -57,6 +57,10 @@ final class NotificationTextFormatter {
         }
         String trimmed = message.trim();
         return trimmed.isEmpty() ? "截图分析失败" : trimmed;
+    }
+
+    private static String displaySummary(String text) {
+        return text.replaceAll("[ \t]*\u00b7[ \t\u00b7]*", " ").trim();
     }
 
     private static String formatAmount(double amount) {

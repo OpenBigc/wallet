@@ -12,11 +12,23 @@ const bill: Transaction = {
 
 describe('账单摘要', () => {
   it('保留不同来源、取餐码和旧状态，仅合并完全重复的内容', () => {
-    expect(billSummary(bill)).toBe('咖啡店 · 早餐 · 双份浓缩 · 取餐码 008');
-    expect(billSummary({ ...bill, note: '早餐' })).toBe('咖啡店 · 早餐 · 取餐码 008');
-    expect(billSummary({ merchantName: '店', note: '店内消费\n第二行' })).toBe('店 · 店内消费\n第二行');
+    expect(billSummary(bill)).toBe('咖啡店 早餐 双份浓缩 取餐码 008');
+    expect(billSummary({ ...bill, note: '早餐' })).toBe('咖啡店 早餐 取餐码 008');
+    expect(billSummary({ merchantName: '店', note: '店内消费\n第二行' })).toBe('店 店内消费\n第二行');
     expect(editSummary(bill, billSummary(bill))).toEqual({});
     expect(bill.needsReview).toBe(true);
+  });
+  it('仅展示时替换历史中点，未改摘要时不回写原文', () => {
+    const note = '双份\u00b7浓缩\n少糖  加冰';
+    const legacy = { ...bill, captureSummary: '早餐  \u00b7  外带', note };
+    const edited = { ...legacy, summaryEdited: true };
+    expect(billSummary(legacy)).toBe('咖啡店 早餐 外带 双份 浓缩\n少糖  加冰 取餐码 008');
+    expect(billSummary(edited)).toBe('双份 浓缩\n少糖  加冰');
+    for (const original of [legacy, edited]) {
+      expect(editSummary(original, billSummary(original))).toEqual({});
+      expect(original.note).toBe(note);
+      expect(original.captureSummary).toBe('早餐  \u00b7  外带');
+    }
   });
   it('主动修改或清空后重新载入，不拼回旧字段，也不删除识别数据', () => {
     for (const note of ['改写', '']) {

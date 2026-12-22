@@ -327,7 +327,7 @@ public class CaptureAnalysisClient {
             "如果截图只有资产交易回执或收益，且没有持仓明细，跳过下列分支，直接返回 {\"kind\":\"bookkeeping\",\"amount\":0,\"categoryId\":\"\",\"note\":\"资产交易\"}。\n" +
             "无法确定时默认按记账处理，kind 写 bookkeeping。\n\n" +
             "【记账】\n" +
-            "返回示例：{\"kind\":\"bookkeeping\",\"transactionType\":\"expense\",\"amount\":32.5,\"occurredAt\":\"2026-01-01\",\"categoryId\":\"分类ID\",\"note\":\"示例商家 · 午餐\",\"pickupCode\":\"\"}\n" +
+            "返回示例：{\"kind\":\"bookkeeping\",\"transactionType\":\"expense\",\"amount\":32.5,\"occurredAt\":\"2026-01-01\",\"categoryId\":\"分类ID\",\"note\":\"示例商家 午餐\",\"pickupCode\":\"\"}\n" +
             "以下记账规则仅用于字段提取，返回格式以本分支的示例为准。商户、摘要和备注完整合并到 note。\n" + bookkeepingPrompt + "\n\n" +
             "【持仓】\n" +
             "返回示例：{\"kind\":\"asset\",\"holdings\":[{\"assetType\":\"stock\",\"code\":\"AAPL\",\"market\":\"us\",\"currency\":\"USD\",\"name\":\"示例持仓\",\"shares\":2,\"totalCost\":200,\"unitCost\":100,\"marketValue\":210,\"holdingProfit\":10,\"profitRate\":5}]}\n" +

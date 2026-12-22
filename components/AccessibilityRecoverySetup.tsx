@@ -102,7 +102,7 @@ const AccessibilityRecoverySetup = ({ onOpenAccessibilitySettings }: Props) => {
         </div>}
 
         {status && showGuide && <div className="space-y-3 rounded-2xl bg-surface/60 p-4 text-sm text-secondary">
-          <p className="font-semibold text-primary">电脑授权 · 仅需一次</p>
+          <p className="font-semibold text-primary">电脑授权 仅需一次</p>
           <p className="text-xs leading-5">此授权允许修改系统安全设置，记账仅用于重连自身无障碍服务。</p>
           <ol className="list-decimal space-y-3 pl-5 text-xs leading-5">
             <li>电脑下载并解压 <a className="font-medium text-primary underline" href="https://developer.android.com/tools/releases/platform-tools" target="_blank" rel="noreferrer">Android Platform Tools</a>，将该目录加入 PATH。</li>

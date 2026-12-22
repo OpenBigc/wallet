@@ -49,7 +49,7 @@ const AutoBookkeepingSettings: React.FC<AutoBookkeepingSettingsProps> = ({
         <div className="min-w-0">
           <p id="payment-auto-capture-label" className="text-sm font-semibold text-primary">自动识别</p>
           <p role="status" className="mt-1 text-xs text-secondary">
-            {isAndroidNative ? `无障碍服务 · ${accessibilityLabel}` : '仅限 Android'}
+            {isAndroidNative ? `无障碍服务 ${accessibilityLabel}` : '仅限 Android'}
           </p>
         </div>
         <button
@@ -67,7 +67,7 @@ const AutoBookkeepingSettings: React.FC<AutoBookkeepingSettingsProps> = ({
 
       {rememberedPages.length > 0 && (
         <details className="mt-4 rounded-2xl border border-border">
-          <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-primary">已记住页面 · {rememberedPages.length}</summary>
+          <summary className="cursor-pointer px-4 py-3 text-sm font-medium text-primary">已记住页面 {rememberedPages.length}</summary>
           <ul className="divide-y divide-zinc-100 border-t border-border bg-white">
             {rememberedPages.map((page) => (
               <li key={page.key} className="flex items-center justify-between gap-3 px-4 py-3">

@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
+import java.util.Set;
 import java.util.TimeZone;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -98,6 +99,11 @@ public class AssetQuoteClient {
     }
 
     public JSONArray syncWeekly(JSONArray holdings, String fundQuoteSource, String weekEnd, boolean needsUsdCashRate) {
+        return syncWeekly(holdings, fundQuoteSource, weekEnd, needsUsdCashRate, null);
+    }
+
+    // 后台补刷时只请求仍缺失的标的、基准和汇率。
+    public JSONArray syncWeekly(JSONArray holdings, String fundQuoteSource, String weekEnd, boolean needsUsdCashRate, Set<String> missing) {
         JSONArray quotes = new JSONArray();
         if (weekEnd == null || !weekEnd.matches("\\d{4}-\\d{2}-\\d{2}")) {
             return quotes;
@@ -125,6 +131,7 @@ public class AssetQuoteClient {
                     continue;
                 }
 
+                if (missing != null && !missing.contains(assetType + ":" + code)) continue;
                 JSONObject quote;
                 if ("fund".equals(assetType)) {
                     quote = fetchFundWeeklyQuote(code, holding.optString("name", ""), normalizeFundQuoteSource(fundQuoteSource), startDate, weekEnd, previousWeekEnd);
@@ -142,7 +149,7 @@ public class AssetQuoteClient {
             }
         }
 
-        if (holdings != null && holdings.length() > 0) {
+        if (holdings != null && holdings.length() > 0 && (missing == null || missing.contains("index:000001"))) {
             JSONObject benchmark = fetchKlineWeeklyQuote("sh000001", "sh", "000001", startDate, weekEnd, previousWeekEnd);
             if (benchmark != null) {
                 safePut(benchmark, "periodEnd", weekEnd);
@@ -150,9 +157,10 @@ public class AssetQuoteClient {
             }
         }
 
-        if (needsUsdCashRate || hasUsdHolding) {
+        if ((needsUsdCashRate || hasUsdHolding) && (missing == null || missing.contains("index:USDCNY"))) {
             JSONObject exchangeRate = fetchUsdCnyRateOn(weekEnd);
-            if (exchangeRate == null) {
+            // 月度补刷不能把实时汇率当作历史汇率，失败留待下次重试。
+            if (exchangeRate == null && missing == null) {
                 exchangeRate = fetchUsdCnyRate();
             }
             if (exchangeRate != null) {

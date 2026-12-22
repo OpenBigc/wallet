@@ -97,7 +97,7 @@ const CaptureLogs: React.FC<CaptureLogsProps> = ({ logs, transactions, categorie
             const trigger = log.triggerType === 'automatic' ? '自动识别' : log.triggerType === 'manual' ? '手动识别' : '未记录';
             const rule = log.triggerRule === 'payment-page' ? '支付成功页' : log.triggerRule === 'remembered-page' ? '已记住的页面' : log.triggerRule;
             const status = log.status === 'success' ? '已创建交易' : log.status === 'failed' ? '未入账' : '处理中';
-            const detailLine = `${time} · ${log.status === 'success' ? relatedCategory?.name || status : status}`;
+            const detailLine = `${time} ${log.status === 'success' ? relatedCategory?.name || status : status}`;
 
             return (
               <div key={log.id} className="py-4">
@@ -120,7 +120,7 @@ const CaptureLogs: React.FC<CaptureLogsProps> = ({ logs, transactions, categorie
                         )}
                       </div>
                       <p className="text-xs text-secondary break-words">{detailLine}</p>
-                      {log.triggerType && <p className="text-xs text-secondary">{[trigger, rule || log.pageInfo?.appLabel].filter(Boolean).join(' · ')}</p>}
+                      {log.triggerType && <p className="text-xs text-secondary">{[trigger, rule || log.pageInfo?.appLabel].filter(Boolean).join(' ')}</p>}
                     </div>
                   </button>
                   <div className="flex flex-shrink-0 items-center gap-2">

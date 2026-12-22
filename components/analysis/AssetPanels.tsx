@@ -79,7 +79,7 @@ export const TradeRecordsPanel = ({ records, onUpdateCash, onClose }: {
                     <div className="flex items-center gap-2">
                       <span className={`text-xs font-semibold ${tradeTone(record.tradeType)}`}>{formatTradeType(record.tradeType)}</span>
                       {record.status === 'pending' && <span className="text-xs font-semibold text-warning">待成交</span>}
-                      <span className="text-xs text-secondary">{formatAssetKind(record)} · {record.code}</span>
+                      <span className="text-xs text-secondary">{formatAssetKind(record)}{' '}{record.code}</span>
                     </div>
                     <p className="text-sm font-semibold text-primary truncate mt-1">{record.name || record.code}</p>
                     <p className="text-xs text-secondary mt-1">{formatDateTime(record.occurredAt)}</p>
@@ -324,7 +324,7 @@ export const RecurringPlansPanel = ({
                   >
                     {holdingsWithoutPlan.map((holding) => (
                       <option key={holding.id} value={holding.id}>
-                        {getHoldingName(holding)} · {holding.code}
+                        {getHoldingName(holding)}{' '}{holding.code}
                       </option>
                     ))}
                   </select>
@@ -370,7 +370,7 @@ export const RecurringPlansPanel = ({
                     <div className="flex items-start justify-between gap-4">
                       <div className="min-w-0">
                         <p className="text-sm font-semibold text-primary truncate">{name}</p>
-                        <p className="text-xs text-secondary mt-1">基金 · {holding.code}</p>
+                        <p className="text-xs text-secondary mt-1">基金 {holding.code}</p>
                       </div>
                       <span className={`px-2.5 py-1 rounded-full text-xs font-semibold flex-shrink-0 ${
                         plan.enabled ? 'bg-primary text-white' : 'bg-surface text-secondary border border-border'
