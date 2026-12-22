@@ -36,7 +36,7 @@ export function BillList({ transactions, categories, onEdit }: DashboardProps) {
           const Icon = getIconComponent(category?.icon || 'MoreHorizontal');
           const summary = billSummary(t);
           return <button key={t.id} type="button" onClick={() => onEdit(t)} className="flex w-full items-center gap-3 py-3 text-left active:bg-surface">
-            <Icon className="h-5 w-5 shrink-0" />
+            <Icon className="h-6 w-6 shrink-0" />
             <span className="min-w-0 flex-1">
               <span className="block font-medium">{category?.name ?? '未分类'}</span>
               {summary && <span className="mt-0.5 block whitespace-pre-wrap break-all text-xs font-normal leading-4 text-secondary">{summary}</span>}
