@@ -5,6 +5,7 @@ import { AutoBookkeepingSettings as AutoBookkeepingSettingsData } from '../../ty
 interface AutoBookkeepingSettingsProps {
   settings: AutoBookkeepingSettingsData;
   isAndroidNative: boolean;
+  accessibilityLabel: string;
   onTogglePaymentAutoCapture: (enabled: boolean) => Promise<void> | void;
   onRemoveRememberedPage: (key: string) => Promise<void> | void;
 }
@@ -12,6 +13,7 @@ interface AutoBookkeepingSettingsProps {
 const AutoBookkeepingSettings: React.FC<AutoBookkeepingSettingsProps> = ({
   settings,
   isAndroidNative,
+  accessibilityLabel,
   onTogglePaymentAutoCapture,
   onRemoveRememberedPage,
 }) => {
@@ -44,7 +46,12 @@ const AutoBookkeepingSettings: React.FC<AutoBookkeepingSettingsProps> = ({
   return (
     <>
       <div className="mt-4 flex items-center justify-between gap-3 rounded-3xl border border-border bg-surface/40 px-4 py-3">
-        <div className="min-w-0"><p id="payment-auto-capture-label" className="text-sm font-semibold text-primary">自动识别</p></div>
+        <div className="min-w-0">
+          <p id="payment-auto-capture-label" className="text-sm font-semibold text-primary">自动识别</p>
+          <p role="status" className="mt-1 text-xs text-secondary">
+            {isAndroidNative ? `无障碍服务 · ${accessibilityLabel}` : '仅限 Android'}
+          </p>
+        </div>
         <button
           type="button"
           role="switch"

@@ -232,21 +232,21 @@ public final class CaptureProcessingEngine {
             result.getCategoryId().isEmpty() ? ("income".equals(transactionType) ? "other_inc" : "other_exp") : result.getCategoryId()
         );
         safePut(transaction, "date", resolveOccurredAt(result.getOccurredAt(), now));
-        safePut(transaction, "note", result.getNote().isEmpty() ? result.getMerchantName() : result.getNote());
+        safePut(transaction, "note", resolveCaptureSummary(result));
         safePut(transaction, "createdBy", "screenshot_capture");
-        safePut(transaction, "merchantName", result.getMerchantName());
         safePut(transaction, "pickupCode", result.getPickupCode());
         safePut(transaction, "sourcePackage", "screen_capture");
-        safePut(transaction, "needsReview", false);
-        safePut(transaction, "captureSummary", resolveCaptureSummary(result));
         safePut(transaction, "createdAt", formatTimestamp(now));
         safePut(transaction, "updatedAt", formatTimestamp(now));
         return transaction;
     }
 
-    private String resolveCaptureSummary(CaptureAnalysisResult result) {
-        if (!result.getSummary().isEmpty()) return result.getSummary();
-        return result.getNote().isEmpty() ? result.getMerchantName() : result.getNote();
+    static String resolveCaptureSummary(CaptureAnalysisResult result) {
+        java.util.Set<String> parts = new java.util.LinkedHashSet<>();
+        for (String field : new String[]{result.getMerchantName(), result.getSummary(), result.getNote()}) {
+            if (field != null && !field.trim().isEmpty()) parts.add(field.trim());
+        }
+        return String.join(" · ", parts);
     }
 
 

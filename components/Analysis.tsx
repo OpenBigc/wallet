@@ -3,7 +3,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import ProfitAnalytics from './analysis/ProfitAnalytics';
 import { DateField } from './PeriodPicker';
-import { CalendarClock, Camera, ChevronRight, Eye, EyeOff, Plus, ReceiptText, RefreshCw, X } from 'lucide-react';
+import { CalendarClock, Camera, ChevronDown, ChevronRight, ChevronUp, Eye, EyeOff, Plus, ReceiptText, RefreshCw, X } from 'lucide-react';
 
 import {
   AssetHolding,
@@ -71,7 +71,31 @@ type AssetFormState = {
   averageCost: string;
 };
 
-type PositionSort = 'default' | 'marketValue' | 'profit' | 'profitRate';
+const positionSortLabels = {
+  default: '默认排序',
+  marketValue: '市值从高到低',
+  profit: '收益从高到低',
+  profitRate: '收益率从高到低',
+  assetType: '资产类型',
+  custom: '自定义排序',
+};
+const assetKindOrder = { 基金: 0, A股: 1, 美股: 2 };
+const positionSortKey = 'assetPositionSort';
+type PositionSort = { mode: keyof typeof positionSortLabels; order: string[] };
+
+const readPositionSort = (): PositionSort => {
+  try {
+    const saved = JSON.parse(localStorage.getItem(positionSortKey) ?? 'null');
+    if (typeof saved?.mode === 'string' && Object.hasOwn(positionSortLabels, saved.mode)
+      && Array.isArray(saved.order) && saved.order.every(id => typeof id === 'string')) {
+      return { mode: saved.mode, order: saved.order };
+    }
+  } catch {
+    // 本地偏好损坏时按账本原顺序显示。
+  }
+  return { mode: 'default', order: [] };
+};
+
 type AssetOperationType = 'buy' | 'sell';
 type TradeInputField = 'amount' | 'shares' | 'price';
 
@@ -123,6 +147,9 @@ const emptyForm: AssetFormState = {
   averageCost: '',
 };
 
+const formatPositionMeta = (holding: AssetHolding) =>
+  `${formatAssetKind(holding)}${getAssetCurrency(holding) === 'USD' ? '' : ` · ${holding.code}`}`;
+
 const formatFreedomDays = (days: number) => {
   if (days < 1) {
     return '<1天';
@@ -153,7 +180,9 @@ const Analysis: React.FC<AnalysisProps> = ({
 }) => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [amountsHidden, setAmountsHidden] = useState(() => localStorage.getItem('hideAssetAmounts') === 'true');
-  const [positionSort, setPositionSort] = useState<PositionSort>('default');
+  const [positionSort, setPositionSort] = useState<PositionSort>(readPositionSort);
+  const [adjustingOrder, setAdjustingOrder] = useState(false);
+  const isReordering = positionSort.mode === 'custom' && adjustingOrder && assetHoldings.length > 1;
   const isSyncing = assetSyncNotice === '行情同步中';
   const [form, setForm] = useState<AssetFormState>(emptyForm);
   const [costMode, setCostMode] = useState<'total' | 'average'>('total');
@@ -192,6 +221,7 @@ const Analysis: React.FC<AnalysisProps> = ({
     () => calculateWealthFreedom(totalAssets, transactions, expenseAverageMonths),
     [totalAssets, transactions, expenseAverageMonths],
   );
+  const freedomProgress = freedom.fireProgressPercent === null ? '暂无' : `${freedom.fireProgressPercent.toFixed(1)}%`;
   const needsExchangeRate = Boolean(cash?.USD) || positions.some((position) => getAssetCurrency(position.holding) === 'USD');
   const displayValue = (value: string) => amountsHidden ? '••••' : value;
   const profitColor = (value?: number) => amountsHidden || !value ? 'text-primary' : value < 0 ? 'text-success' : 'text-danger';
@@ -203,9 +233,36 @@ const Analysis: React.FC<AnalysisProps> = ({
       const cny = byId.get(holding.id);
       return { holding, quote, marketValue: cny?.marketValue, profit: cny?.profit, profitRate: cny ? profitRate : undefined };
     });
-    if (positionSort === 'default') return rows;
-    return rows.sort((a, b) => (b[positionSort] ?? -Infinity) - (a[positionSort] ?? -Infinity));
+    const { mode, order } = positionSort;
+    if (mode === 'default') return rows;
+    if (mode === 'assetType') {
+      return rows.sort((a, b) => assetKindOrder[formatAssetKind(a.holding)] - assetKindOrder[formatAssetKind(b.holding)]);
+    }
+    if (mode === 'custom') {
+      // 只对展示行排序，新增持仓按原顺序排在已保存的持仓之后。
+      const rank = new Map(order.map((id, index) => [id, index]));
+      return rows.sort((a, b) => (rank.get(a.holding.id) ?? order.length) - (rank.get(b.holding.id) ?? order.length));
+    }
+    return rows.sort((a, b) => (b[mode] ?? -Infinity) - (a[mode] ?? -Infinity));
   }, [positions, cnyPositions, positionSort]);
+
+  const savePositionSort = (next: PositionSort) => {
+    setPositionSort(next);
+    try {
+      localStorage.setItem(positionSortKey, JSON.stringify(next));
+    } catch {
+      alert('排序未保存到本机');
+    }
+  };
+
+  const movePosition = (index: number, step: -1 | 1) => {
+    const order = positionRows.map(row => row.holding.id);
+    const target = index + step;
+    if (target < 0 || target >= order.length) return;
+    [order[index], order[target]] = [order[target], order[index]];
+    savePositionSort({ mode: 'custom', order });
+  };
+
   const hasQuotesToSync = positions.length > 0 || needsExchangeRate;
   const quoteStatus = useMemo(() => {
     const quotes = positions.map(position => position.quote);
@@ -532,24 +589,37 @@ const Analysis: React.FC<AnalysisProps> = ({
         </button>
       </section>
 
-      <section className="space-y-2.5 rounded-2xl border border-border bg-surface px-4 py-3 tabular-nums">
-        <div className="flex items-center justify-between gap-2 text-sm font-semibold">
-          <h3>财务自由 · FIRE</h3>
-          <span>{displayValue(freedom.fireProgressPercent === null ? '暂无' : `${freedom.fireProgressPercent.toFixed(1)}%`)}</span>
-        </div>
-        {!amountsHidden && freedom.fireProgressPercent !== null && (
-          <div role="progressbar" aria-label="FIRE 进度" aria-valuemin={0} aria-valuemax={100}
-            aria-valuenow={Math.min(100, freedom.fireProgressPercent)} aria-valuetext={`${freedom.fireProgressPercent.toFixed(1)}%`}
-            className="h-1.5 overflow-hidden rounded-full bg-zinc-200">
-            <div className="h-full rounded-full bg-primary" style={{ width: `${Math.min(100, freedom.fireProgressPercent)}%` }} />
-          </div>
-        )}
-        <div className="flex flex-wrap justify-between gap-2 text-xs text-secondary">
-          <span>可支撑 <strong className="text-primary">{displayValue(freedom.days === null ? '暂无' : formatFreedomDays(freedom.days))}</strong></span>
-          <span>日均支出 {displayValue(freedom.days === null ? '暂无' : formatAssetMoney(freedom.avgDailyExpense, 'CNY'))}</span>
-          <span>目标资产 {displayValue(freedom.fireTargetAssets === null ? '暂无' : formatAssetMoney(freedom.fireTargetAssets, 'CNY'))}</span>
-        </div>
-      </section>
+      <details className="group rounded-2xl border border-border bg-surface px-4 tabular-nums">
+        <summary className="cursor-pointer list-none py-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+          <span className="flex items-center gap-2">
+            <span className="mr-auto">财务自由 · FIRE</span>
+            <span className="group-open:hidden">{displayValue(freedomProgress)}</span>
+            <ChevronDown className="h-4 w-4 shrink-0 text-secondary group-open:rotate-180" />
+          </span>
+          {!amountsHidden && freedom.fireProgressPercent !== null && (
+            <span role="progressbar" aria-label="FIRE 进度" aria-valuemin={0} aria-valuemax={100}
+              aria-valuenow={Math.min(100, freedom.fireProgressPercent)} aria-valuetext={freedomProgress}
+              className="mt-2 block h-1.5 overflow-hidden rounded-full bg-zinc-200">
+              <span className="block h-full rounded-full bg-primary" style={{ width: `${Math.min(100, freedom.fireProgressPercent)}%` }} />
+            </span>
+          )}
+        </summary>
+        <dl className="grid grid-cols-2 gap-x-3 gap-y-2 pb-3">
+          {[
+            ['当前资产', formatAssetMoney(totalAssets, 'CNY')],
+            ['目标资产', freedom.fireTargetAssets === null ? '暂无' : formatAssetMoney(freedom.fireTargetAssets, 'CNY')],
+            ['日均支出', freedom.days === null ? '暂无' : formatAssetMoney(freedom.avgDailyExpense, 'CNY')],
+            ['可支撑天数', freedom.days === null ? '暂无' : formatFreedomDays(freedom.days)],
+            ['年提取率', '2%'],
+            ['目标进度', freedomProgress],
+          ].map(([label, value]) => (
+            <div key={label}>
+              <dt className="text-xs text-secondary">{label}</dt>
+              <dd className="break-all text-sm font-semibold text-primary">{displayValue(value)}</dd>
+            </div>
+          ))}
+        </dl>
+      </details>
 
       <div className="grid grid-cols-4 gap-2">
         <AssetActionButton icon={Plus} label="添加资产" primary onClick={openAddForm} />
@@ -576,17 +646,46 @@ const Analysis: React.FC<AnalysisProps> = ({
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-base font-semibold">我的持仓 <span className="text-sm font-normal text-secondary">{positions.length}</span></h3>
           {positions.length > 1 && (
-            <select aria-label="持仓排序" value={positionSort} onChange={event => setPositionSort(event.target.value as PositionSort)}
-              className="h-11 bg-transparent px-1 text-sm text-secondary focus-visible:ring-2 focus-visible:ring-primary">
-              <option value="default">默认排序</option>
-              <option value="marketValue">市值从高到低</option>
-              <option value="profit">收益从高到低</option>
-              <option value="profitRate">收益率从高到低</option>
-            </select>
+            <div className="flex items-center text-sm">
+              <select aria-label="持仓排序" value={positionSort.mode} onChange={event => {
+                const mode = event.target.value as PositionSort['mode'];
+                savePositionSort({ ...positionSort, mode });
+                setAdjustingOrder(mode === 'custom');
+              }} className="h-11 bg-transparent px-1 text-secondary focus-visible:ring-2 focus-visible:ring-primary">
+                {Object.entries(positionSortLabels).map(([mode, label]) => <option key={mode} value={mode}>{label}</option>)}
+              </select>
+              {positionSort.mode === 'custom' && (
+                <button type="button" className="h-11 px-2 font-semibold text-primary" onClick={() => setAdjustingOrder(!isReordering)}>
+                  {isReordering ? '完成' : '调整'}
+                </button>
+              )}
+            </div>
           )}
         </div>
         {positions.length === 0 ? (
           <p className="py-8 text-center text-sm text-secondary">暂无持仓</p>
+        ) : isReordering ? (
+          <ol className="divide-y divide-border rounded-2xl border border-border bg-white">
+            {positionRows.map(({ holding, quote }, index) => {
+              const name = getAssetDisplayName(holding, quote);
+              return (
+                <li key={holding.id} className="flex items-center gap-1 py-1 pl-3 pr-1">
+                  <div className="min-w-0 flex-1">
+                    <p className="truncate text-sm font-semibold">{name}</p>
+                    <p className="text-xs text-secondary">{formatPositionMeta(holding)}</p>
+                  </div>
+                  <button type="button" aria-label={`上移${name}`} disabled={index === 0} onClick={() => movePosition(index, -1)}
+                    className="grid h-11 w-11 place-items-center rounded-xl active:bg-surface disabled:opacity-25">
+                    <ChevronUp className="h-5 w-5" />
+                  </button>
+                  <button type="button" aria-label={`下移${name}`} disabled={index === positionRows.length - 1} onClick={() => movePosition(index, 1)}
+                    className="grid h-11 w-11 place-items-center rounded-xl active:bg-surface disabled:opacity-25">
+                    <ChevronDown className="h-5 w-5" />
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
         ) : (
           <div className="divide-y divide-border rounded-2xl border border-border bg-white">
             <div className="grid grid-cols-3 gap-2 px-3 py-2 text-right text-xs text-secondary">
@@ -597,9 +696,7 @@ const Analysis: React.FC<AnalysisProps> = ({
                 className="grid w-full grid-cols-3 items-center gap-2 px-3 py-3 text-right text-sm tabular-nums active:bg-surface">
                 <span className="min-w-0 text-left">
                   <span className="line-clamp-2 break-all font-semibold">{getAssetDisplayName(holding, quote)}</span>
-                  <span className="mt-1 block text-xs text-secondary">
-                    {formatAssetKind(holding)}{getAssetCurrency(holding) === 'USD' ? '' : ` · ${holding.code}`}
-                  </span>
+                  <span className="mt-1 block text-xs text-secondary">{formatPositionMeta(holding)}</span>
                 </span>
                 <span className="break-all">
                   <span className="font-semibold">{displayValue(marketValue === undefined ? '暂无' : formatAssetMoney(marketValue, 'CNY'))}</span>

@@ -2,8 +2,31 @@ import React, { useMemo, useState } from 'react';
 import { Capacitor } from '@capacitor/core';
 import { CheckCircle2, CircleAlert, ChevronDown, ChevronUp, Clock3 } from 'lucide-react';
 import { CaptureAttemptLog, Category, Transaction } from '../types';
+import { toLocalDateKey } from '../services/assetEngine';
 import { billSummary } from '../services/billDisplay';
 import { getRetryableCaptureLogIds } from './captureLogRetry';
+
+const filters = { all: '全部', automatic: '自动', manual: '手动', failed: '失败' };
+type LogFilter = keyof typeof filters;
+const amounts = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+function groupLogs(logs: CaptureAttemptLog[], filter: LogFilter) {
+  const days = new Map<string, { log: CaptureAttemptLog; time: string }[]>();
+  const entries = logs
+    .filter(log => filter === 'all' || (filter === 'failed' ? log.status === 'failed' : log.triggerType === filter))
+    .map(log => {
+      const date = new Date(log.capturedAt);
+      return { log, date: Number.isFinite(date.getTime()) ? date : null };
+    })
+    .sort((a, b) => (b.date?.getTime() ?? -Infinity) - (a.date?.getTime() ?? -Infinity));
+  for (const { log, date } of entries) {
+    const day = date ? toLocalDateKey(date) : '日期未知';
+    const time = date ? `${String(date.getHours()).padStart(2, '0')}:${String(date.getMinutes()).padStart(2, '0')}` : '--:--';
+    if (!days.has(day)) days.set(day, []);
+    days.get(day)!.push({ log, time });
+  }
+  return [...days];
+}
 
 interface CaptureLogsProps {
   logs: CaptureAttemptLog[];
@@ -14,6 +37,8 @@ interface CaptureLogsProps {
 }
 
 const CaptureLogs: React.FC<CaptureLogsProps> = ({ logs, transactions, categories, lastError, onRetryCaptureLog }) => {
+  const [filter, setFilter] = useState<LogFilter>('all');
+  const groups = useMemo(() => groupLogs(logs, filter), [logs, filter]);
   const [expandedLogId, setExpandedLogId] = useState<string | null>(null);
   const [retryingLogIds, setRetryingLogIds] = useState<Record<string, boolean>>({});
   const transactionLookup = useMemo(
@@ -44,12 +69,22 @@ const CaptureLogs: React.FC<CaptureLogsProps> = ({ logs, transactions, categorie
 
   return (
     <>
+      <div role="group" aria-label="筛选识别记录" className="flex gap-1 rounded-xl bg-accent p-1">
+        {(Object.keys(filters) as LogFilter[]).map(key => (
+          <button key={key} type="button" aria-pressed={filter === key} onClick={() => setFilter(key)}
+            className={`min-h-9 flex-1 rounded-lg px-2 text-sm ${filter === key ? 'bg-white font-semibold shadow-sm' : 'text-secondary'}`}>
+            {filters[key]}
+          </button>
+        ))}
+      </div>
       {lastError && <p className="rounded-xl bg-amber-50 px-4 py-3 text-sm text-amber-800">{lastError}</p>}
-      <div className="divide-y divide-border">
-        {logs.length === 0 ? (
-          <div className="p-6 text-center text-sm text-secondary">暂无识别记录</div>
-        ) : (
-          logs.map((log) => {
+      {groups.length === 0 && (
+        <div className="p-6 text-center text-sm text-secondary">{logs.length ? '暂无符合条件的记录' : '暂无识别记录'}</div>
+      )}
+      {groups.map(([day, entries]) => (
+        <section key={day} className="divide-y divide-border">
+          <h3 className="pb-2 text-sm font-semibold text-primary">{day}</h3>
+          {entries.map(({ log, time }) => {
             const relatedTransaction = log.transactionId ? transactionLookup.get(log.transactionId) : undefined;
             const relatedCategory = relatedTransaction
               ? categories.find((item) => item.id === relatedTransaction.categoryId)
@@ -61,9 +96,8 @@ const CaptureLogs: React.FC<CaptureLogsProps> = ({ logs, transactions, categorie
               : billSummary(relatedTransaction ?? { merchantName: log.merchantName, captureSummary: log.summary, pickupCode: log.pickupCode }) || '截图识别';
             const trigger = log.triggerType === 'automatic' ? '自动识别' : log.triggerType === 'manual' ? '手动识别' : '未记录';
             const rule = log.triggerRule === 'payment-page' ? '支付成功页' : log.triggerRule === 'remembered-page' ? '已记住的页面' : log.triggerRule;
-            const detailLine = log.status === 'failed'
-              ? `${new Date(log.capturedAt).toLocaleString('zh-CN')} · 未入账`
-              : `${new Date(log.capturedAt).toLocaleString('zh-CN')} · ${relatedCategory?.name || '已创建交易'}`;
+            const status = log.status === 'success' ? '已创建交易' : log.status === 'failed' ? '未入账' : '处理中';
+            const detailLine = `${time} · ${log.status === 'success' ? relatedCategory?.name || status : status}`;
 
             return (
               <div key={log.id} className="py-4">
@@ -82,7 +116,7 @@ const CaptureLogs: React.FC<CaptureLogsProps> = ({ logs, transactions, categorie
                           </div>
                         </div>
                         {typeof log.amount === 'number' && (
-                          <span className="whitespace-nowrap text-sm font-semibold text-primary">¥{log.amount.toFixed(2)}</span>
+                          <span className="max-w-[50%] break-all text-right text-sm font-semibold text-primary">¥{amounts.format(log.amount)}</span>
                         )}
                       </div>
                       <p className="text-xs text-secondary break-words">{detailLine}</p>
@@ -116,8 +150,8 @@ const CaptureLogs: React.FC<CaptureLogsProps> = ({ logs, transactions, categorie
                     <div className="grid gap-3 sm:grid-cols-2">
                       <LogMeta label="触发方式" value={trigger} />
                       {rule && <LogMeta label="触发规则" value={rule} />}
-                      <LogMeta label="状态" value={log.status === 'success' ? '已创建交易' : log.status === 'failed' ? '未入账' : '处理中'} />
-                      <LogMeta label="时间" value={new Date(log.capturedAt).toLocaleString('zh-CN')} />
+                      <LogMeta label="状态" value={status} />
+                      <LogMeta label="时间" value={`${day} ${time}`} />
                       {typeof log.httpStatus === 'number' && <LogMeta label="HTTP 状态" value={String(log.httpStatus)} />}
                       {log.failureStage && <LogMeta label="失败阶段" value={log.failureStage} />}
                     </div>
@@ -141,7 +175,7 @@ const CaptureLogs: React.FC<CaptureLogsProps> = ({ logs, transactions, categorie
                     <LogPanel title="HTTP 原始响应" content={log.responseBodyRaw || '没有返回 HTTP 响应正文。'} />
                     {log.transactionId ? (
                       <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4 text-sm text-emerald-800">
-                        已创建交易 {log.transactionId}{relatedTransaction && `，金额 ¥${relatedTransaction.amount.toFixed(2)}`}
+                        已创建交易 {log.transactionId}{relatedTransaction && `，金额 ¥${amounts.format(relatedTransaction.amount)}`}
                       </div>
                     ) : (
                       <div className="rounded-2xl border border-amber-100 bg-amber-50 p-4 text-sm text-amber-800">
@@ -152,9 +186,9 @@ const CaptureLogs: React.FC<CaptureLogsProps> = ({ logs, transactions, categorie
                 )}
               </div>
             );
-          })
-        )}
-      </div>
+          })}
+        </section>
+      ))}
     </>
   );
 };

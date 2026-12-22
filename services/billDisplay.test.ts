@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Transaction } from '../types';
 import { appendBillKey, calculateBill } from './billCalculator';
 import { billCategories } from './billCategories';
-import { billDate, billSummary, editSummary } from './billDisplay';
+import { billDate, billMoney, billSummary, editSummary } from './billDisplay';
 import { normalizeSnapshot } from './walletStore';
 
 const bill: Transaction = {
@@ -32,6 +32,11 @@ describe('账单摘要', () => {
   });
 });
 
+it('账本与统计共用千分位、小数位和负号', () => {
+  expect(billMoney(-12345.6)).toBe('−¥12,345.60');
+  expect(billMoney(0)).toBe('¥0.00');
+});
+
 describe('金额键盘', () => {
   it.each([['0.1+0.2', '0.30'], ['1.01÷2', '0.51'], ['10−2×3+4÷2', '6.00'],
     ['1÷3×3', '1.00'], ['1−1.25', '-0.25'], ['9.', '9.00'], ['0.01÷3', '0.00']])('%s', (input, expected) => {
@@ -52,6 +57,7 @@ it('其他包含小分类和超出前五的分类，可按原始 ID 取回全部
   const bills = [100, 80, 60, 40, 30, 20, 1].map((amount, i) => ({ ...bill, categoryId: String(i), amount }));
   const groups = billCategories([...bills, { ...bill, type: 'income' }], [], 'expense');
   expect(groups).toHaveLength(6);
+  expect(billCategories(bills, [], 'expense', false)).toHaveLength(7);
   expect(groups.at(-1)).toMatchObject({ name: '其他', value: 21, ids: ['5', '6'] });
   expect(groups.flatMap(group => group.ids)).toEqual(bills.map(item => item.categoryId));
   expect(billCategories([bills[0], bills[6]], [], 'expense').at(-1)?.name).toBe('其他');

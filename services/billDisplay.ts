@@ -1,6 +1,9 @@
 import type { Transaction } from '../types';
 import { toLocalDateKey } from './assetEngine';
 
+const amounts = new Intl.NumberFormat('zh-CN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+export const billMoney = (amount: number) => `${amount < 0 ? '−' : ''}¥${amounts.format(Math.abs(amount))}`;
+
 export const billDate = (date: string) => date.length === 10 ? date : toLocalDateKey(new Date(date));
 
 export function billSummary(bill: Partial<Transaction>) {

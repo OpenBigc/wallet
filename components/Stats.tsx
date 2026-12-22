@@ -1,11 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight } from 'lucide-react';
-import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, AreaChart, Area, XAxis, CartesianGrid, YAxis } from 'recharts';
+import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, ComposedChart, Bar, Line, XAxis, CartesianGrid, YAxis } from 'recharts';
 import { Transaction, Category, TransactionType } from '../types';
 import type { AnalysisPeriod } from '../services/analysisEngine';
 import { buildStatsPeriodData, buildStatsTrendData, getStatsPeriods } from '../services/statsPeriods';
 import { billCategories } from '../services/billCategories';
-import { billDate } from '../services/billDisplay';
+import { billDate, billMoney as money } from '../services/billDisplay';
 import { toLocalDateKey } from '../services/assetEngine';
 import PeriodPicker, { dateLabel } from './PeriodPicker';
 import { BillList } from './Dashboard';
@@ -19,7 +19,7 @@ interface StatsProps {
 type Trend = TransactionType | 'both';
 const types = { expense: '支出', income: '收入' };
 const modeLabels = { week: '周', month: '月', year: '年' };
-const money = (amount: number) => `¥${amount.toFixed(2)}`;
+
 
 function Switch<T extends string>({ labels, value, change }: { labels: Record<T, string>; value: T; change: (next: T) => void }) {
   return <div className="flex gap-1 rounded-xl bg-accent p-1">
@@ -36,7 +36,14 @@ export default function Stats({ transactions, categories, onEdit }: StatsProps) 
   const [detail, setDetail] = useState<{ title: string; filter: (t: Transaction) => boolean; scroll: number } | null>(null);
   const period = useMemo(() => getStatsPeriods(mode, date)[0], [mode, date]);
   const data = useMemo(() => buildStatsPeriodData(transactions, categories, mode, period), [transactions, categories, mode, period]);
-  const points = useMemo(() => buildStatsTrendData(data.transactions, period, mode), [data, period, mode]);
+  const today = toLocalDateKey(new Date());
+  const points = useMemo(() => buildStatsTrendData(data.transactions, period, mode).map((point, index) => ({ ...point, index })).filter((point, index) => {
+    const start = new Date(period.start);
+    if (mode === 'year') start.setMonth(index, 1);
+    else start.setDate(start.getDate() + index);
+    return toLocalDateKey(start) <= today || !!(point.income || point.expense);
+  }), [data, period, mode, today]);
+  const allCategories = useMemo(() => billCategories(data.transactions, categories, chart, false), [data, categories, chart]);
   const slices = useMemo(() => billCategories(data.transactions, categories, chart), [data, categories, chart]);
   const total = chart === 'expense' ? data.totalExpense : data.totalIncome;
   const health = data.analysis?.financialHealth;
@@ -48,8 +55,9 @@ export default function Stats({ transactions, categories, onEdit }: StatsProps) 
   function showPoint(index: number) {
     if (!points[index]) return;
     const day = new Date(period.start);
-    if (mode === 'year') day.setMonth(index, 1);
-    else day.setDate(day.getDate() + index);
+    const offset = points[index].index;
+    if (mode === 'year') day.setMonth(offset, 1);
+    else day.setDate(day.getDate() + offset);
     const key = toLocalDateKey(day).slice(0, mode === 'year' ? 7 : 10);
     const label = mode === 'year' ? `${day.getFullYear()}年${day.getMonth() + 1}月` : dateLabel(key);
     open(`${label} · ${trend === 'both' ? '收支' : types[trend]}`, t => billDate(t.date).startsWith(key) && (trend === 'both' || t.type === trend));
@@ -87,7 +95,7 @@ export default function Stats({ transactions, categories, onEdit }: StatsProps) 
       </div>
       <div className="h-48">
         <ResponsiveContainer width="100%" height="100%">
-          <AreaChart data={points} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
+          <ComposedChart data={points} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}
             onClick={state => { if (state.activeTooltipIndex != null) showPoint(Number(state.activeTooltipIndex)); }}>
             <CartesianGrid strokeDasharray="3 3" vertical={false} />
             <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#52525b' }} axisLine={false} tickLine={false} />
@@ -95,10 +103,11 @@ export default function Stats({ transactions, categories, onEdit }: StatsProps) 
             <Tooltip formatter={money} />
             {(['expense', 'income'] as const).filter(type => trend === 'both' || trend === type).map(type => {
               const color = type === 'expense' ? '#27272a' : '#047857';
-              return <Area key={type} type="monotone" dataKey={type} name={types[type]} stroke={color} fill={color} fillOpacity={0.08}
+              if (trend !== 'both') return <Bar key={type} dataKey={type} name={types[type]} fill={color} radius={[3,3,0,0]} maxBarSize={32} isAnimationActive={false} />;
+              return <Line key={type} type="linear" dataKey={type} name={types[type]} stroke={color}
                 strokeWidth={2} dot={{ r: 2 }} isAnimationActive={false} />;
             })}
-          </AreaChart>
+          </ComposedChart>
         </ResponsiveContainer>
       </div>
       <div className="flex gap-2 overflow-x-auto">
@@ -122,9 +131,11 @@ export default function Stats({ transactions, categories, onEdit }: StatsProps) 
             合计<strong className="max-w-[120px] break-all text-base text-primary">{money(total)}</strong>
           </div>
         </div>
-        {slices.map((slice, index) => <button key={index} onClick={() => showSlice(index)} className="flex min-h-11 w-full items-center gap-2 text-sm">
+        {allCategories.map(slice => <button key={slice.ids[0]} onClick={() => open(`${slice.name} · ${types[chart]}`, t => t.type === chart && slice.ids.includes(t.categoryId))} className="flex min-h-11 w-full items-center gap-2 text-sm">
           <span className="h-3 w-3 shrink-0 rounded-full" style={{ backgroundColor: slice.color }} />
-          <span className="flex-1 break-all text-left">{slice.name}</span>
+          <span className="flex-1 break-all text-left">{slice.name}
+            <span className="mt-1 block h-1 overflow-hidden rounded-full bg-accent"><span className="block h-full" style={{ width: `${total ? slice.value / total * 100 : 0}%`, backgroundColor: slice.color }} /></span>
+          </span>
           <strong>{money(slice.value)}</strong><span className="w-14 text-right text-secondary">{(total ? slice.value / total * 100 : 0).toFixed(1)}%</span><ChevronRight size={15} />
         </button>)}
       </> : <p className="py-8 text-center text-sm text-secondary">本周期暂无数据</p>}

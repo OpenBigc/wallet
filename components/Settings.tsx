@@ -17,6 +17,7 @@ import {
   Transaction,
   WalletBackupData,
 } from '../types';
+import { RecoveryAccess, recoveryServiceLabel } from '../services/accessibilityRecovery';
 import AccessibilityRecoverySetup from './AccessibilityRecoverySetup';
 import CaptureLogs from './CaptureLogs';
 import CloudSyncSettings from './settings/CloudSyncSettings';
@@ -50,6 +51,41 @@ interface SettingsProps {
   onRetryCaptureLog: (logId: string) => Promise<void> | void;
 }
 
+function useAccessibilityLabel(isAndroidNative: boolean, activeSection: string | null) {
+  const [label, setLabel] = useState('检测中');
+  useEffect(() => {
+    if (!isAndroidNative || (activeSection && activeSection !== 'automatic')) return;
+    let requestId = 0;
+    const refresh = async () => {
+      const id = ++requestId;
+      if (document.visibilityState !== 'visible') return;
+      try {
+        const status = await RecoveryAccess.getRecoveryStatus();
+        if (id !== requestId) return;
+        const valid = typeof status.accessibilityEnabled === 'boolean' && typeof status.accessibilityConnected === 'boolean';
+        setLabel(valid ? recoveryServiceLabel(status) : '状态未知');
+      } catch {
+        if (id === requestId) setLabel('状态未知');
+      }
+    };
+    const resume = () => {
+      setLabel('检测中');
+      void refresh();
+    };
+    resume();
+    window.addEventListener('focus', resume);
+    document.addEventListener('visibilitychange', resume);
+    const interval = window.setInterval(refresh, 5000);
+    return () => {
+      requestId++;
+      window.removeEventListener('focus', resume);
+      document.removeEventListener('visibilitychange', resume);
+      window.clearInterval(interval);
+    };
+  }, [isAndroidNative, activeSection]);
+  return label;
+}
+
 const Settings: React.FC<SettingsProps> = (props) => {
   const [activeSection, setActiveSection] = useState<string | null>(null);
   const toggleSection = (section: string) => {
@@ -67,6 +103,8 @@ const Settings: React.FC<SettingsProps> = (props) => {
     return () => window.removeEventListener('popstate', back);
   }, []);
   const isAndroidNative = Capacitor.getPlatform() === 'android';
+  const accessibilityLabel = useAccessibilityLabel(isAndroidNative, activeSection);
+  const autoCaptureLabel = props.autoBookkeepingSettings.paymentAutoCapture ? '已开启' : '已关闭';
 
   return (
     <div className="space-y-6 pb-12">
@@ -79,8 +117,15 @@ const Settings: React.FC<SettingsProps> = (props) => {
           <SettingsPanel id="model" title="识别模型" open={activeSection === 'model'} onToggle={toggleSection}>
             <ModelSettings llmConfig={props.llmConfig} onUpdateLLMConfig={props.onUpdateLLMConfig} onTestModelConfig={props.onTestModelConfig} />
           </SettingsPanel>
-          <SettingsPanel id="automatic" title="自动识别" value={props.autoBookkeepingSettings.paymentAutoCapture ? '已开启' : '已关闭'} open={activeSection === 'automatic'} onToggle={toggleSection}>
-            <AutoBookkeepingSettings settings={props.autoBookkeepingSettings} isAndroidNative={isAndroidNative} onTogglePaymentAutoCapture={props.onTogglePaymentAutoCapture} onRemoveRememberedPage={props.onRemoveRememberedPage} />
+          <SettingsPanel id="automatic" title="自动识别" open={activeSection === 'automatic'} onToggle={toggleSection}
+            value={isAndroidNative ? `${autoCaptureLabel} · 无障碍${accessibilityLabel}` : '仅限 Android'}>
+            <AutoBookkeepingSettings
+              settings={props.autoBookkeepingSettings}
+              isAndroidNative={isAndroidNative}
+              accessibilityLabel={accessibilityLabel}
+              onTogglePaymentAutoCapture={props.onTogglePaymentAutoCapture}
+              onRemoveRememberedPage={props.onRemoveRememberedPage}
+            />
           </SettingsPanel>
           <SettingsPanel id="logs" title="识别记录" value={String(props.captureLogs.length)} open={activeSection === 'logs'} onToggle={toggleSection}>
             <CaptureLogs logs={props.captureLogs} transactions={props.transactions} categories={props.categories} lastError={props.autoBookkeepingSettings.lastError} onRetryCaptureLog={props.onRetryCaptureLog} />

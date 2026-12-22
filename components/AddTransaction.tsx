@@ -5,7 +5,7 @@ import { getIconComponent, COLORS } from '../constants';
 import { v4 as uuidv4 } from 'uuid';
 import { toLocalDateKey } from '../services/assetEngine';
 import { isExternalBillCategory } from '../services/externalBills';
-import { billDate, billSummary, editSummary } from '../services/billDisplay';
+import { billDate, billMoney, billSummary, editSummary } from '../services/billDisplay';
 import { appendBillKey, calculateBill } from '../services/billCalculator';
 import CalculatorKeyboard from './CalculatorKeyboard';
 import { DateField } from './PeriodPicker';
@@ -121,7 +121,7 @@ const AddTransaction: React.FC<AddTransactionProps> = ({ isOpen, onClose, onAdd,
       </div> : <>
         <button type="button" aria-label="金额" onClick={() => setTyping(false)} className="shrink-0 px-4 pb-2 text-right tabular-nums">
           <span className="block truncate text-xs text-secondary" dir="rtl"><bdi dir="ltr">{replace ? '' : expression || '金额'}</bdi></span>
-          <span className="block break-all text-3xl font-bold">¥{result ?? (expression ? '—' : '0.00')}</span>
+          <span className="block break-all text-3xl font-bold">{result ? billMoney(Number(result)) : expression ? '—' : '¥0.00'}</span>
         </button>
         <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 pb-3">
           <div className="flex items-center gap-2">
