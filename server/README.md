@@ -1,6 +1,6 @@
 # 记账云端服务
 
-运行架构：Node.js 24 / Fastify / PostgreSQL 16，Nginx 暴露 HTTPS 8443。应用与 PostgreSQL 仅监听回环地址。当前地址为 https://152.32.147.55:8443。
+运行架构：Node.js 24 / Fastify / PostgreSQL 16，Nginx 暴露 HTTPS 8443。应用与 PostgreSQL 仅监听回环地址。客户端使用 https://wallet.kaida.sbs。
 
 `GET /api/v1/market/exchange-rate?base=USD&quote=CNY` 返回美元兑人民币参考汇率。服务端缓存六小时；上游暂时不可用时沿用最近一次有效值。
 
@@ -56,6 +56,9 @@
 | POST /backup/restore | id、epoch、revision、data |
 | GET、POST、DELETE /bill-api-key | 查看密钥状态、生成或更换密钥、撤销密钥 |
 | GET /bills | 使用账单密钥查询已同步的收支账单 |
+| GET、POST、DELETE /finance-api-key | 登录会话查看状态、生成或轮换、撤销独立的财务只读密钥 |
+| GET /finance/* | 使用财务只读密钥查询汇总与明细 |
+| POST /sync/finance-quotes | 仅登录会话同步估值所需的报价 |
 | GET /health | 数据库连通性与协议版本 |
 
 每个操作包含 id、mode 和 changes。mode 为 mutate、append 或 seed；changes 包含 kind、id、value，删除使用 null，fields 表示设备实际修改的字段。seed/append 将导入持仓视为基线，mutate 中的新交易或待结算交易完成时原子更新当前持仓。
@@ -83,6 +86,39 @@ Invoke-RestMethod 'https://wallet.kaida.sbs/api/v1/bills?from=2026-09-01&to=2026
 | `cursor` | 上一页的 `nextCursor`，继续使用原筛选条件 |
 
 返回 `bills` 和 `nextCursor`。账单按日期倒序排列，同日按记录 ID 倒序排列。`nextCursor` 为 `null` 表示已到最后一页。每条账单包含 `id`、`amount`、`type`、`date`、`note`、`categoryId`、`categoryName` 和 `merchantName`，分类或商户名称缺失时为 `null`。查询只返回有效的外部收支账单。资产交易和旧版理财账单保留在原始账本中。
+
+### 财务只读查询
+
+更新 Android 后，在「设置 → 云端账户 → 财务只读 API 密钥」生成密钥。仅在生成时返回明文，服务端只存摘要。密钥离开该页面后无法重新获取，可更换或撤销。改密、重置密码也会撤销授权。旧账单密钥仍只能访问 `/bills`，两把密钥独立，财务密钥用 `/finance/bills` 查收支。查询权限不包含账户、同步、恢复、模型或识别日志。
+
+在 Dot 使用此前保存账单密钥的受保护凭据入口，另存为 `WALLET_FINANCE_KEY`，仅对 Wallet 的 HTTPS 请求注入。若当前入口不能保护密钥，不要粘贴到聊天、脚本、日志或网址。关闭重定向，禁用请求头和响应正文日志。下面的 PowerShell 示例只显示字段名。
+
+```powershell
+$base = 'https://wallet.kaida.sbs/api/v1/finance'
+$headers = @{Authorization = "Bearer $env:WALLET_FINANCE_KEY"}
+$result = Invoke-RestMethod "$base/summary" -UserAgent 'Dot-Wallet-ReadOnly-Check/1.0' -Headers $headers -MaximumRedirection 0
+$result.PSObject.Properties.Name
+```
+
+所有查询均为 GET，路径相对 `/api/v1/finance`。明细返回 `items` 和 `nextCursor`，传 `limit` 1 至 100，默认 50。用相同筛选条件和上页的 `cursor=<nextCursor>` 继续，直到返回 null。日期为记录原文的前十位，`from`、`to` 含首尾日，按日期和编号倒序。分类只按编号倒序。
+
+| 路径 | 内容 | 日期字段和筛选 |
+| --- | --- | --- |
+| /summary | 期初、原币现金、折合人民币现金、汇率、持仓市值、成本、浮盈、总资产、全部普通收支合计 | 无参数 |
+| /holdings | 当前份额、原币成本和单位成本、报价、市值、人民币折算和更新时间 | updatedAt |
+| /trades | 买入、卖出、定投、成交和现金更正 | occurredAt，type 为 buy、sell 或 recurring |
+| /plans | 定投计划、金额、周期和启用状态 | nextDueDate |
+| /performance | 历史收益与基准，period 为 week 时按周 | date |
+| /bills | 普通收支、分类、商户、备注 | date，type 为 income 或 expense |
+| /investment-bills | 旧理财和关联交易账单，仅供核对，不能再次累加 | 同上 |
+| /recurring | 周期收支规则 | nextDueDate |
+| /categories | 收支分类 | 不支持日期过滤 |
+
+只读事务以同一云端快照计算每次响应。跨页有更新时可从第一页重新查询。`ledgerUpdatedAt` 是服务端记录的最近账本变动时间，升级前无时间记录时为 null。`deviceSyncStatus=unknown` 表示无法获知手机尚未上传的修改。
+
+现金沿用手机算法，以期初人民币金额和设置时刻为界。普通收支按创建时间计入，已结算交易按结算时间或创建时间、原币和更正金额计入，排除待成交及作废项。缺少可用时间的记录不参与余额变动，数量见 `excludedUndatedBills` 和 `excludedUndatedTrades`。定投计划、周期规则、历史收益不重复入账。持仓直接用当前份额，按报价乘份额，再按美元汇率折算。总资产为现金加市值，缺期初、所需汇率或持仓价格时相应合计为 null。不要将 null 当零。
+
+启用财务授权后，手机同步时单独上传有效的持仓报价与美元汇率。报价来自手机资产页缓存，非实时行情。查看 `quoteDate`、`periodEnd`、`syncedAt` 和 `valuation` 判断时效和缺项。旧客户端不上传报价。行情失败不阻塞账本同步，下次再试，期间可能沿用旧价。撤销授权、改密和覆盖恢复清理云端报价。
 
 ## 备份和还原
 

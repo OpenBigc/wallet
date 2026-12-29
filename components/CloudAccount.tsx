@@ -3,7 +3,7 @@ import { Cloud as CloudIcon, RefreshCcw } from 'lucide-react';
 import { Directory, Encoding, Filesystem } from '@capacitor/filesystem';
 import { Cloud, getCloudStatus, cloudStatusText, type CloudStatus } from '../services/cloudSync';
 import { buildBackupPayload } from '../services/dataBackup';
-import BillApiKey from './BillApiKey';
+import ReadApiKey from './ReadApiKey';
 
 const inputClass='w-full rounded-xl border border-border bg-surface px-4 py-3 text-sm outline-none focus:border-primary';
 export default function CloudAccount({ embedded = false }: { embedded?: boolean }) {
@@ -81,7 +81,8 @@ export default function CloudAccount({ embedded = false }: { embedded?: boolean 
         <button disabled={busy} type="submit" className="w-full rounded-xl bg-primary py-3 text-sm font-semibold text-white disabled:opacity-40">{busy?'处理中':mode==='register'?'注册':mode==='password'?'保存':'登录'}</button>
       </form>}
       {status?.loggedIn && <React.Fragment key={`${status.accountId}:${billKeyVersion}`}>
-        <BillApiKey accountId={status.accountId} disabled={busy} />
+        <ReadApiKey scope="bill" accountId={status.accountId} disabled={busy} />
+        <ReadApiKey scope="finance" accountId={status.accountId} disabled={busy} />
       </React.Fragment>}
     </div>
   </section>;

@@ -91,7 +91,7 @@ export class Wallet {
   }
   async save() {
     await this.flush();
-    await this.db.query('UPDATE wallets SET epoch=$2,revision=$3 WHERE user_id=$1',[this.userId,this.epoch,this.revision]);
+    await this.db.query('UPDATE wallets SET epoch=$2,revision=$3,changed_at=CASE WHEN revision<>$3 OR epoch<>$2 THEN now() ELSE changed_at END WHERE user_id=$1',[this.userId,this.epoch,this.revision]);
   }
   async backup(reason:string) {
     const data = [...this.rows.values()].filter(row=>row.value !== null);
@@ -212,6 +212,7 @@ export class Wallet {
       if(backupKinds.includes(row.kind)) await this.set({...row,value:null});
     }
     for(const change of changes) await this.set(change);
+    await this.db.query('DELETE FROM finance_quotes WHERE user_id=$1',[this.userId]);
     this.epoch++;
     await this.db.query('INSERT INTO restores(user_id,id,epoch,digest) VALUES($1,$2,$3,$4)',
       [this.userId,id,this.epoch,digest]);

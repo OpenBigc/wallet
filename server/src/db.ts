@@ -17,10 +17,21 @@ CREATE TABLE IF NOT EXISTS bill_api_keys (
  key_hash text UNIQUE NOT NULL, encrypted_key text
 );
 ALTER TABLE bill_api_keys ADD COLUMN IF NOT EXISTS encrypted_key text;
+CREATE TABLE IF NOT EXISTS finance_api_keys (
+ user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+ key_hash text UNIQUE NOT NULL
+);
+CREATE TABLE IF NOT EXISTS finance_quotes (
+ user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+ asset_type text NOT NULL, code text NOT NULL, price double precision NOT NULL,
+ quote_date date NOT NULL, period_end date NOT NULL, synced_at timestamptz NOT NULL,
+ PRIMARY KEY(user_id,asset_type,code)
+);
 CREATE TABLE IF NOT EXISTS wallets (
  user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
  epoch bigint NOT NULL DEFAULT 1, revision bigint NOT NULL DEFAULT 0
 );
+ALTER TABLE wallets ADD COLUMN IF NOT EXISTS changed_at timestamptz;
 CREATE TABLE IF NOT EXISTS records (
  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  kind text NOT NULL, id text NOT NULL, value jsonb, revision bigint NOT NULL,
@@ -46,7 +57,7 @@ CREATE TABLE IF NOT EXISTS recovery_backups (
 DO $$
 DECLARE tab text;
 BEGIN
- FOREACH tab IN ARRAY ARRAY['wallets','records','operations','restores','recovery_backups'] LOOP
+ FOREACH tab IN ARRAY ARRAY['finance_quotes','wallets','records','operations','restores','recovery_backups'] LOOP
   EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', tab);
   EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', tab);
   IF NOT EXISTS (SELECT 1 FROM pg_policies WHERE tablename=tab AND policyname='account_isolation') THEN
@@ -55,13 +66,13 @@ BEGIN
  END LOOP;
 END $$;
 `;
-export async function transaction<T>(pool: pg.Pool, userId: string, fn: (db: DB) => Promise<T>): Promise<T> {
+export async function transaction<T>(pool: pg.Pool, userId: string, fn: (db: DB) => Promise<T>, readOnly = false): Promise<T> {
   const retryableCodes = new Set(['40001', '40P01']);
   for (let attempt = 0; ; attempt++) {
     const db = await pool.connect();
     let retry = false;
     try {
-      await db.query('BEGIN');
+      await db.query(readOnly ? 'BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY' : 'BEGIN');
       await db.query("SELECT set_config('wallet.user_id',$1,true)", [userId]);
       const result = await fn(db);
       await db.query('COMMIT');

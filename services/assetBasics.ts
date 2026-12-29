@@ -32,8 +32,7 @@ export const inferAssetMarket = (assetType: AssetType, code: string, preferredMa
 
 export const inferAssetCurrency = (market: AssetMarket): AssetCurrency => market === 'us' ? 'USD' : 'CNY';
 
-export const getAssetCurrency = (asset: { market?: AssetMarket; currency?: AssetCurrency; code?: string }): AssetCurrency =>
-  asset.currency === 'USD' || asset.market === 'us' || /[A-Za-z]/.test(asset.code ?? '') ? 'USD' : 'CNY';
+export { getAssetCurrency } from '../server/src/cash';
 
 export const isDelayedSettlementFund = (holding: Pick<AssetHolding, 'assetType' | 'name'>) =>
   holding.assetType === 'fund' && DELAYED_SETTLEMENT_FUND_PATTERN.test(holding.name);

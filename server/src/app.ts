@@ -9,6 +9,8 @@ import { pushSchema,validateBackup,HttpError } from './protocol.js';
 import { Wallet, pullWallet } from './sync.js';
 import { createUsdCnyRateProvider } from './exchangeRate.js';
 import { registerAppUpdates } from './appUpdates.js';
+import { registerReadKeys } from './readKeys.js';
+import { registerFinance } from './finance.js';
 import { registerBills } from './bills.js';
 
 const credentials=z.object({username:z.string().trim().min(3).max(40).regex(/^[a-zA-Z0-9_\-\u4e00-\u9fff]+$/).transform(v=>v.toLowerCase()),
@@ -66,7 +68,9 @@ export function buildApp(pool:pg.Pool,masterKey:string, nowMs: () => number = Da
     process.stderr.write('请求失败: '+String((error as any).code ?? (error as any).name)+'\n');
     return reply.code(500).send({message:'服务暂时不可用'});
   });
-  registerBills(app,pool,secrets,authenticate);
+  registerReadKeys(app,pool,secrets,authenticate);
+  registerBills(app,pool);
+  registerFinance(app,pool,authenticate);
   app.get('/health',async()=>{await pool.query('SELECT 1');return {ok:true,protocolVersion:1};});
   app.get('/api/v1/market/exchange-rate',async req=>{
     z.object({base:z.literal('USD').default('USD'),quote:z.literal('CNY').default('CNY')}).strict().parse(req.query);
@@ -114,6 +118,8 @@ export function buildApp(pool:pg.Pool,masterKey:string, nowMs: () => number = Da
       await db.query('UPDATE users SET password_hash=$2 WHERE id=$1',[session.user_id,encoded]);
       await db.query('DELETE FROM sessions WHERE user_id=$1',[session.user_id]);
       await db.query('DELETE FROM bill_api_keys WHERE user_id=$1',[session.user_id]);
+      await db.query('DELETE FROM finance_api_keys WHERE user_id=$1',[session.user_id]);
+      await db.query('DELETE FROM finance_quotes WHERE user_id=$1',[session.user_id]);
     });
     return newSession(session.user_id,session.username);
   });
@@ -132,7 +138,9 @@ export function buildApp(pool:pg.Pool,masterKey:string, nowMs: () => number = Da
     const session=await authenticate(req.headers.authorization);
     const data=z.object({cursor:z.coerce.number().int().nonnegative().default(0),epoch:z.coerce.number().int().positive().optional()}).strict().parse(req.query);
     return transaction(pool,session.user_id,async db=>{
-      return {...await pullWallet(db,session.user_id,secrets,data.cursor,data.epoch), supportsCaptureLogs:true};
+      const page = await pullWallet(db,session.user_id,secrets,data.cursor,data.epoch);
+      const finance = await db.query('SELECT 1 FROM finance_api_keys WHERE user_id=$1',[session.user_id]);
+      return {...page, supportsCaptureLogs:true, financeQuotesEnabled: Boolean(finance.rowCount)};
     });
   });
   app.post('/api/v1/backup/restore',async req=>{

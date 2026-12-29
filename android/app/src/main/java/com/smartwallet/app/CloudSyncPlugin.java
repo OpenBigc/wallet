@@ -45,25 +45,26 @@ public final class CloudSyncPlugin extends Plugin {
     @PluginMethod public void changePassword(PluginCall call){run(call,()->{
         cloud().password(call.getString("currentPassword",""),call.getString("newPassword",""));return cloud().status();
     });}
-    @PluginMethod public void getBillApiKeyStatus(PluginCall call){
-        run(call,()->cloud().billApiKey(call.getString("accountId",""),"GET"));
+    @PluginMethod public void getReadApiKeyStatus(PluginCall call){
+        run(call,()->cloud().readApiKey(call.getString("accountId",""),call.getString("scope",""),"GET"));
     }
-    @PluginMethod public void generateBillApiKey(PluginCall call){
-        run(call,()->cloud().billApiKey(call.getString("accountId",""),"POST"));
+    @PluginMethod public void generateReadApiKey(PluginCall call){
+        run(call,()->cloud().readApiKey(call.getString("accountId",""),call.getString("scope",""),"POST"));
     }
-    @PluginMethod public void revokeBillApiKey(PluginCall call){
-        run(call,()->cloud().billApiKey(call.getString("accountId",""),"DELETE"));
+    @PluginMethod public void revokeReadApiKey(PluginCall call){
+        run(call,()->cloud().readApiKey(call.getString("accountId",""),call.getString("scope",""),"DELETE"));
     }
-    @PluginMethod public void copyBillApiKey(PluginCall call){
+    @PluginMethod public void copyReadApiKey(PluginCall call){
         String key=call.getString("key","");
-        if(!key.matches("wkb_[A-Za-z0-9_-]{43}")
+        boolean finance="finance".equals(call.getString("scope",""));
+        if(!key.matches((finance?"wkf_":"wkb_")+"[A-Za-z0-9_-]{43}")
             || !WalletDatabase.get(getContext()).activeAccount().equals(call.getString("accountId",""))) {
             call.reject("密钥无效");
             return;
         }
         ClipboardManager clipboard=getContext().getSystemService(ClipboardManager.class);
         if(clipboard==null){call.reject("无法访问剪贴板");return;}
-        ClipData clip=ClipData.newPlainText("账单 API 密钥",key);
+        ClipData clip=ClipData.newPlainText(finance?"财务只读 API 密钥":"账单 API 密钥",key);
         PersistableBundle extras=new PersistableBundle();
         extras.putBoolean(ClipDescription.EXTRA_IS_SENSITIVE,true);
         clip.getDescription().setExtras(extras);

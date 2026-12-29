@@ -62,9 +62,4 @@ export const createAssetTrade = (
 export const cancelPendingAssetTrade = (trade: AssetTradeRecord): AssetTradeRecord | null =>
   trade.status === 'pending' && !trade.cashVoided ? { ...trade, cashVoided: true } : null;
 
-export const getAssetTradeCashImpact = (trade: AssetTradeRecord): number => {
-  if (trade.status === 'pending' || trade.cashVoided) return 0;
-  const amount = trade.cashAmount ?? trade.amount;
-  if (!Number.isFinite(amount)) return 0;
-  return trade.tradeType === 'sell' ? amount : -amount;
-};
+export { getAssetTradeCashImpact } from '../server/src/cash';

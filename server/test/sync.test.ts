@@ -378,3 +378,127 @@ test('截图首次建仓时只保存一份持仓和一条买入交易',async()=>
   assert.equal(rows.find((row:any)=>row.id===holding.id).value.shares,2);
   assert.equal(rows.filter((row:any)=>row.kind==='assetTradeRecords').length,1);
 });
+
+test('财务只读授权隔离、撤销、改密与真实 HTTP 入口', async () => {
+  const a = await account(), b = await account();
+  const issue = async (user:any) => (await call(user,'POST','/finance-api-key')).json().key;
+  const read = (accessToken:string, path='/finance/summary') => call({accessToken},'GET',path);
+  const billKey = (await call(a,'POST','/bill-api-key')).json().key;
+  assert.deepEqual((await call(a,'GET','/finance-api-key')).json(), {active:false});
+  const issued = await app.inject({method:'POST',url:'/api/v1/finance-api-key',headers:{
+    authorization:'Bearer '+a.accessToken,'content-type':'application/x-www-form-urlencoded','content-length':'0',
+  }});
+  assert.equal(issued.statusCode,200);
+  const key = issued.json().key;
+  assert.ok(/^wkf_[A-Za-z0-9_-]{43}$/.test(key));
+  assert.deepEqual((await call(a,'GET','/finance-api-key')).json(), {active:true});
+  assert.equal((await app.inject({method:'GET',url:'/api/v1/finance/summary'})).statusCode,401);
+  for (const invalid of [a.accessToken, billKey, 'wkf_'+'a'.repeat(43)]) assert.equal((await read(invalid)).statusCode,401);
+  assert.equal((await read(billKey,'/bills')).statusCode,200);
+  for (const path of ['/sync/pull','/finance-api-key','/bill-api-key','/bills']) assert.equal((await read(key,path)).statusCode,401);
+  for (const path of ['/sync/push','/sync/finance-quotes','/backup/restore','/auth/password','/bill-api-key','/finance-api-key']) {
+    assert.equal((await call({accessToken:key},'POST',path,{})).statusCode,401);
+  }
+  assert.equal((await call({accessToken:key},'DELETE','/finance-api-key')).statusCode,401);
+  assert.equal((await call({accessToken:key},'POST','/finance/summary',{})).statusCode,404);
+  assert.equal((await push(a,[op([tx('only-a')])])).statusCode,200);
+  const other = await issue(b);
+  assert.deepEqual((await read(other,'/finance/bills')).json().items,[]);
+  assert.equal((await read(other)).json().expense.count,0);
+  for (const path of ['/finance/bills?userId='+a.user.id,'/finance/summary?account=x','/finance/trades?limit=101',
+    '/finance/bills?cursor=x','/finance/bills?from=2026-12-01&to=2026-01-01']) {
+    assert.equal((await read(other,path)).statusCode,400);
+  }
+  const origin = await app.listen({host:'127.0.0.1',port:0});
+  const response = await fetch(origin+'/api/v1/finance/bills?limit=1',{headers:{
+    'User-Agent':'Dot-Wallet-ReadOnly-Check/1.0', Authorization:'Bearer '+key,
+  }});
+  assert.equal(response.status,200);
+  assert.equal(response.headers.get('cache-control'),'no-store');
+  assert.equal((await response.json() as any).items[0].id,'only-a');
+  const replacement = await issue(a);
+  assert.equal((await read(key)).statusCode,401);
+  assert.equal((await read(replacement)).statusCode,200);
+  assert.equal((await call(a,'DELETE','/finance-api-key')).statusCode,200);
+  assert.equal((await read(replacement)).statusCode,401);
+  assert.equal((await read(billKey,'/bills')).statusCode,200);
+  const last = await issue(a);
+  assert.equal((await call(a,'POST','/auth/password',{currentPassword:'test-password-1234',newPassword:'replacement-password'})).statusCode,200);
+  assert.equal((await read(last)).statusCode,401);
+  assert.equal((await read(other)).statusCode,200);
+});
+
+test('财务汇总与明细按时间结算、原币估值、缺失状态和字段白名单', async () => {
+  const a = await account(), b = await account();
+  const key = (await call(a,'POST','/finance-api-key')).json().key;
+  const get = async (path='summary') => {
+    const result = await call({accessToken:key},'GET','/finance/'+path);
+    assert.equal(result.statusCode,200,path);
+    assert.ok(!/private|apiKey|captureLogs|llmConfig|appSettings|encrypted|pickupCode/.test(result.body));
+    return result.json();
+  };
+  assert.equal((await get()).totalAssetsCny,null);
+  const at = '2026-01-03T12:00:00Z', day = '2026-01-02';
+  const row = (kind:string,id:string,fields:any) => ({kind,id,value:{id,...fields,apiKey:'private'}});
+  const trade = (id:string,fields:any) => row('assetTradeRecords',id,{holdingId:'us',assetType:'stock',name:'test',
+    code:'ABC',tradeType:'buy',source:'manual',shares:2,amount:20,price:10,occurredAt:day,createdAt:at,...fields});
+  const bill = (id:string,fields:any) => row('transactions',id,{...tx(id).value,createdAt:at,pickupCode:'private',...fields});
+  const changes = [
+    row('appSettings','singleton',{expenseAverageMonths:1,fundQuoteSource:'sina',cashBalanceSetting:{amount:1000,setAt:day+'T00:00:00Z'}}),
+    row('llmConfig','singleton',{baseUrl:'private',modelName:'private',timeoutMs:2000,capturePrompt:'private'}),
+    row('categories','food',{name:'餐饮',icon:'private',color:'red',type:'expense'}),
+    bill('food',{merchantName:'测试'}),bill('salary',{type:'income',amount:100}),bill('old',{createdAt:day+'T00:00:00Z'}),bill('untimed',{createdAt:undefined,type:'income',amount:2}),
+    bill('buy',{}),bill('link',{assetTradeId:'sell'}),bill('legacy',{type:'income',categoryId:'investment'}),
+    row('assetHoldings','us',{assetType:'stock',market:'us',code:'ABC',name:'test',shares:2,costAmount:20,createdAt:at,updatedAt:at}),
+    row('assetHoldings','cn',{assetType:'fund',market:'fund',code:'123456',name:'test',shares:5,costAmount:6,createdAt:at,updatedAt:at}),
+    trade('buy',{}),trade('sell',{tradeType:'sell',cashAmount:7}),trade('pending',{status:'pending'}),
+    trade('void',{cashVoided:true}),trade('zero',{cashAmount:0}),trade('past',{settledAt:day+'T00:00:00Z'}),
+    trade('auto',{tradeType:'recurring',source:'recurring',holdingId:'cn',code:'123456',assetType:'fund',amount:5}),
+    row('assetRecurringPlans','plan',{holdingId:'cn',amount:5,frequency:'monthly',startDate:day,nextDueDate:day,enabled:true,createdAt:at,updatedAt:at}),
+    row('recurringProfiles','rent',{amount:12,type:'expense',frequency:'monthly',categoryId:'food',note:'',startDate:day,nextDueDate:day}),
+    {kind:'assetPerformanceHistory',id:day,value:{date:day,marketValue:999,costAmount:1,totalProfit:998,totalProfitRate:1,
+      dailyProfit:1,dailyProfitRate:1,benchmarkName:'test',benchmarkChangePercent:1,capturedAt:at,period:'week',apiKey:'private'}},
+  ];
+  assert.equal((await push(a,[op(changes,'seed')])).statusCode,200);
+  const first = await get();
+  assert.deepEqual(first.cash,{CNY:1085,USD:-13});
+  assert.equal(first.expense.amount,20);
+  assert.equal(first.income.amount,102);
+  assert.equal(first.excludedUndatedBills,1);
+  assert.equal(first.valuation.missingPrices,2);
+  assert.equal(first.totalAssetsCny,null);
+  const upload = (quotes:any[],epoch=1) => call(a,'POST','/sync/finance-quotes',{epoch,quotes});
+  const q = {assetType:'stock',code:'ABC',price:15,periodEnd:day,quoteDate:day,syncedAt:at};
+  assert.equal((await upload([{...q,raw:'private'}])).statusCode,400);
+  assert.equal((await upload([q],2)).statusCode,409);
+  assert.equal((await upload([q,{...q,assetType:'fund',code:'123456',price:2}])).json().updated,2);
+  assert.equal((await get()).marketValueCny,null);
+  assert.equal((await upload([{...q,assetType:'index',code:'USDCNY',price:7}])).json().updated,1);
+  assert.equal((await upload([{...q,price:1,syncedAt:day+'T00:00:00Z'}])).json().updated,0);
+  const s = await get();
+  assert.equal(s.cashCny,994);
+  assert.equal(s.marketValueCny,220);
+  assert.equal(s.costCny,146);
+  assert.equal(s.totalAssetsCny,1214);
+  assert.equal(s.usdCny.quoteDate,day);
+  assert.ok(s.ledgerUpdatedAt);
+  const holdings = (await get('holdings')).items;
+  assert.equal(holdings.find((h:any)=>h.id==='us').marketValue,30);
+  assert.equal(holdings.find((h:any)=>h.id==='cn').marketValueCny,10);
+  for (const page of ['categories','plans','performance','recurring','trades?type=recurring&from='+day]) {
+    assert.equal((await get(page)).items.length,1);
+  }
+  assert.equal((await get('investment-bills')).items.length,3);
+  const page = await get('bills?type=expense&limit=1');
+  assert.ok(page.nextCursor);
+  const next = await get('bills?type=expense&cursor='+page.nextCursor);
+  assert.equal(next.items[0].categoryName,'餐饮');
+  assert.equal(next.items[0].merchantName,'测试');
+  assert.equal(next.nextCursor,null);
+  assert.equal((await call(a,'GET','/sync/pull')).json().financeQuotesEnabled,true);
+  assert.equal((await call(b,'GET','/sync/pull')).json().financeQuotesEnabled,false);
+  assert.equal(await transaction(pool,b.user.id,async db=>(await db.query('SELECT 1 FROM finance_quotes WHERE user_id=$1',[a.user.id])).rowCount),0);
+  await call(a,'DELETE','/finance-api-key');
+  assert.equal((await upload([q])).json().updated,0);
+  assert.equal(await transaction(pool,a.user.id,async db=>(await db.query('SELECT 1 FROM finance_quotes')).rowCount),0);
+});

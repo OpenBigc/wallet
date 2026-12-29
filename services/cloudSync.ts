@@ -18,6 +18,7 @@ export interface CloudStatus {
 export interface RestoreTicket {
   id: string; epoch: number; revision: number; localRevision: number; accountId: string;
 }
+interface ReadKeyOptions { accountId: string; scope: 'bill' | 'finance' }
 interface CloudPlugin {
   getStatus(): Promise<CloudStatus>;
   testConnection(): Promise<{ok:boolean;protocolVersion:number}>;
@@ -25,10 +26,10 @@ interface CloudPlugin {
   logout(): Promise<CloudStatus>;
   syncNow(): Promise<CloudStatus>;
   changePassword(options:{currentPassword:string;newPassword:string}): Promise<CloudStatus>;
-  getBillApiKeyStatus(options:{accountId:string}): Promise<{active:boolean;key?:string}>;
-  generateBillApiKey(options:{accountId:string}): Promise<{key:string}>;
-  revokeBillApiKey(options:{accountId:string}): Promise<{active:boolean}>;
-  copyBillApiKey(options:{accountId:string;key:string}): Promise<void>;
+  getReadApiKeyStatus(options:ReadKeyOptions): Promise<{active:boolean;key?:string}>;
+  generateReadApiKey(options:ReadKeyOptions): Promise<{key:string}>;
+  revokeReadApiKey(options:ReadKeyOptions): Promise<{active:boolean}>;
+  copyReadApiKey(options:ReadKeyOptions & {key:string}): Promise<void>;
   prepareRestore(): Promise<RestoreTicket>;
   restore(options:{ticket:RestoreTicket;data:WalletBackupData}): Promise<CloudStatus>;
   getRecovery(): Promise<WalletSnapshot>;

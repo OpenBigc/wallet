@@ -37,6 +37,7 @@ public final class CloudSync {
     }
     private JSONObject http(String method,String path,JSONObject body,String access) throws Exception {
         HttpURLConnection connection=(HttpURLConnection)new URL(API+path).openConnection();
+        connection.setInstanceFollowRedirects(false);
         connection.setRequestMethod(method);connection.setConnectTimeout(15000);connection.setReadTimeout(30000);
         connection.setRequestProperty("Accept","application/json");
         if(access!=null)connection.setRequestProperty("Authorization","Bearer "+access);
@@ -57,7 +58,7 @@ public final class CloudSync {
             }
             JSONObject result;
             try{result=new JSONObject(raw);}catch(JSONException e){throw new IOException("服务器响应无效");}
-            if(status>=400)throw new ApiException(status,result);
+            if(status>=300)throw new ApiException(status,result);
             return result;
         }finally{connection.disconnect();}
     }
@@ -97,6 +98,7 @@ public final class CloudSync {
         }while(page.optBoolean("hasMore"));
         put(snapshot,"supportsCaptureLogs",page.optBoolean("supportsCaptureLogs"));
         JSONObject result=new JSONObject();put(result,"snapshot",snapshot);put(result,"epoch",epoch);put(result,"cursor",cursor);
+        put(result,"financeQuotesEnabled",page.optBoolean("financeQuotesEnabled"));
         return result;
     }
     public JSONObject status() {JSONObject status=data.status();put(status,"syncing",syncing);return status;}
@@ -129,12 +131,16 @@ public final class CloudSync {
             data.secure.session(account,request(account,"POST","/auth/password",body));
         }
     }
-    public JSONObject billApiKey(String account,String method) throws Exception {
+    public JSONObject readApiKey(String account,String scope,String method) throws Exception {
         synchronized(NETWORK_LOCK) {
             if(!account.equals(data.activeAccount())||account.equals(WalletDatabase.LOCAL_ACCOUNT)) {
                 throw new IOException("请重新登录");
             }
-            return request(account,method,"/bill-api-key",null);
+            if(scope.equals("bill"))return request(account,method,"/bill-api-key",null);
+            if(!scope.equals("finance"))throw new IllegalArgumentException("密钥类型无效");
+            JSONObject result=request(account,method,"/finance-api-key",null);
+            if(method.equals("POST"))schedule(context,account);
+            return result;
         }
     }
     public void sync(String account) throws Exception {
@@ -168,6 +174,17 @@ public final class CloudSync {
                 long cursor=data.number(account,"cursor");
                 JSONObject cloud=pull(account,data.cloudBase(account),cursor,cursor==0?0:data.number(account,"epoch"));
                 data.receive(account,cloud.optJSONObject("snapshot"),cloud.optLong("epoch"),cloud.optLong("cursor"));
+                if(cloud.optBoolean("financeQuotesEnabled")) {
+                    // 行情独立于账本，上传失败留待下次同步重试。
+                    try {
+                        JSONArray quotes=FinanceQuotes.select(data.load(account));
+                        if(quotes.length()>0) {
+                            JSONObject body=new JSONObject();
+                            put(body,"epoch",cloud.optLong("epoch"));put(body,"quotes",quotes);
+                            request(account,"POST","/sync/finance-quotes",body);
+                        }
+                    } catch(Exception ignored) { }
+                }
     }
     public JSONObject prepareRestore() throws Exception {
         synchronized(NETWORK_LOCK) {
