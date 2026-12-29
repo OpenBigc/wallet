@@ -131,14 +131,12 @@ public final class CloudSync {
             data.secure.session(account,request(account,"POST","/auth/password",body));
         }
     }
-    public JSONObject readApiKey(String account,String scope,String method) throws Exception {
+    public JSONObject readApiKey(String account,String method) throws Exception {
         synchronized(NETWORK_LOCK) {
             if(!account.equals(data.activeAccount())||account.equals(WalletDatabase.LOCAL_ACCOUNT)) {
                 throw new IOException("请重新登录");
             }
-            if(scope.equals("bill"))return request(account,method,"/bill-api-key",null);
-            if(!scope.equals("finance"))throw new IllegalArgumentException("密钥类型无效");
-            JSONObject result=request(account,method,"/finance-api-key",null);
+            JSONObject result=request(account,method,"/bill-api-key",null);
             if(method.equals("POST"))schedule(context,account);
             return result;
         }

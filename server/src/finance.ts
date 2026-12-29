@@ -3,7 +3,7 @@ import type { Pool } from 'pg';
 import { z } from 'zod';
 import { billQuery, decodeCursor, externalBill } from './bills.js';
 import { calculateCashBalance, getAssetCurrency, getExternalBills, normalizeCashBalanceSetting } from './cash.js';
-import { hash } from './crypto.js';
+import { withReadKey } from './readKeys.js';
 import { transaction, type DB } from './db.js';
 import { loadQuotes, quoteUpload, saveQuotes, type Quotes } from './financeQuotes.js';
 import { HttpError } from './protocol.js';
@@ -141,28 +141,15 @@ export function registerFinance(app: FastifyInstance, pool: Pool, authenticate: 
   });
 
   for (const page of ['summary' as const, ...Object.keys(pages) as Page[]]) {
-    app.get('/api/v1/finance/' + page, async req => {
-      const credential = /^Bearer (wkf_[A-Za-z0-9_-]{43})$/i.exec(req.headers.authorization ?? '')?.[1];
-      const invalid = new HttpError(401, '财务只读密钥无效');
-      if (!credential) throw invalid;
-      const digest = hash(credential);
-      const key = (await pool.query('SELECT user_id FROM finance_api_keys WHERE key_hash=$1',[digest])).rows[0];
-      if (!key) throw invalid;
-      const userId = key.user_id;
-      return transaction(pool,userId,async db => {
-        const state = (await db.query(`
-          SELECT w.changed_at FROM wallets w JOIN finance_api_keys k USING(user_id)
-          WHERE w.user_id=$1 AND k.key_hash=$2
-        `,[userId,digest])).rows[0];
-        if (!state) throw invalid;
+    app.get('/api/v1/finance/' + page, req =>
+      withReadKey(pool, req.headers.authorization, async (db, userId, ledgerUpdatedAt) => {
         const quotes: Quotes = page === 'summary' || page === 'holdings' ? await loadQuotes(db,userId) : new Map();
-        const meta = {source:'cloud', ledgerUpdatedAt:state.changed_at, deviceSyncStatus:'unknown'};
+        const meta = {source:'cloud', ledgerUpdatedAt, deviceSyncStatus:'unknown'};
         if (page === 'summary') {
           z.strictObject({}).parse(req.query);
           return {...meta, ...await summary(db,userId,quotes)};
         }
         return {...meta, ...await details(db,userId,page,req.query,quotes)};
-      },true);
-    });
+      }));
   }
 }

@@ -381,25 +381,29 @@ test('截图首次建仓时只保存一份持仓和一条买入交易',async()=>
 
 test('财务只读授权隔离、撤销、改密与真实 HTTP 入口', async () => {
   const a = await account(), b = await account();
-  const issue = async (user:any) => (await call(user,'POST','/finance-api-key')).json().key;
+  const issue = async (user:any) => (await call(user,'POST','/bill-api-key')).json().key;
   const read = (accessToken:string, path='/finance/summary') => call({accessToken},'GET',path);
-  const billKey = (await call(a,'POST','/bill-api-key')).json().key;
-  assert.deepEqual((await call(a,'GET','/finance-api-key')).json(), {active:false});
-  const issued = await app.inject({method:'POST',url:'/api/v1/finance-api-key',headers:{
-    authorization:'Bearer '+a.accessToken,'content-type':'application/x-www-form-urlencoded','content-length':'0',
-  }});
-  assert.equal(issued.statusCode,200);
-  const key = issued.json().key;
-  assert.ok(/^wkf_[A-Za-z0-9_-]{43}$/.test(key));
-  assert.deepEqual((await call(a,'GET','/finance-api-key')).json(), {active:true});
+  const key = await issue(a);
+  assert.ok(/^wkb_[A-Za-z0-9_-]{43}$/.test(key));
+  for (const method of ['GET','POST','DELETE']) {
+    assert.equal((await call(a,method,'/finance-api-key')).statusCode,404);
+  }
   assert.equal((await app.inject({method:'GET',url:'/api/v1/finance/summary'})).statusCode,401);
-  for (const invalid of [a.accessToken, billKey, 'wkf_'+'a'.repeat(43)]) assert.equal((await read(invalid)).statusCode,401);
-  assert.equal((await read(billKey,'/bills')).statusCode,200);
-  for (const path of ['/sync/pull','/finance-api-key','/bill-api-key','/bills']) assert.equal((await read(key,path)).statusCode,401);
-  for (const path of ['/sync/push','/sync/finance-quotes','/backup/restore','/auth/password','/bill-api-key','/finance-api-key']) {
+  for (const invalid of [a.accessToken,'wkb_'+'a'.repeat(43),'wkf_'+key.slice(4)]) {
+    assert.equal((await read(invalid)).statusCode,401);
+  }
+  // 升级及只有摘要的历史密钥都无需重新签发。
+  await pool.query('UPDATE bill_api_keys SET encrypted_key=NULL WHERE user_id=$1',[a.user.id]);
+  await pool.query(migration);
+  for (const path of ['/bills','/finance/summary','/finance/bills','/finance/holdings','/finance/trades',
+    '/finance/recurring','/finance/plans','/finance/performance','/finance/categories','/finance/investment-bills']) {
+    assert.equal((await read(key,path)).statusCode,200,path);
+  }
+  for (const path of ['/sync/pull','/bill-api-key']) assert.equal((await read(key,path)).statusCode,401);
+  for (const path of ['/sync/push','/sync/finance-quotes','/backup/restore','/auth/password','/bill-api-key']) {
     assert.equal((await call({accessToken:key},'POST',path,{})).statusCode,401);
   }
-  assert.equal((await call({accessToken:key},'DELETE','/finance-api-key')).statusCode,401);
+  assert.equal((await call({accessToken:key},'DELETE','/bill-api-key')).statusCode,401);
   assert.equal((await call({accessToken:key},'POST','/finance/summary',{})).statusCode,404);
   assert.equal((await push(a,[op([tx('only-a')])])).statusCode,200);
   const other = await issue(b);
@@ -418,10 +422,12 @@ test('财务只读授权隔离、撤销、改密与真实 HTTP 入口', async ()
   assert.equal((await response.json() as any).items[0].id,'only-a');
   const replacement = await issue(a);
   assert.equal((await read(key)).statusCode,401);
+  assert.equal((await read(key,'/bills')).statusCode,401);
+  assert.equal((await read(replacement,'/bills')).statusCode,200);
   assert.equal((await read(replacement)).statusCode,200);
-  assert.equal((await call(a,'DELETE','/finance-api-key')).statusCode,200);
+  assert.equal((await call(a,'DELETE','/bill-api-key')).statusCode,200);
   assert.equal((await read(replacement)).statusCode,401);
-  assert.equal((await read(billKey,'/bills')).statusCode,200);
+  assert.equal((await read(replacement,'/bills')).statusCode,401);
   const last = await issue(a);
   assert.equal((await call(a,'POST','/auth/password',{currentPassword:'test-password-1234',newPassword:'replacement-password'})).statusCode,200);
   assert.equal((await read(last)).statusCode,401);
@@ -430,7 +436,7 @@ test('财务只读授权隔离、撤销、改密与真实 HTTP 入口', async ()
 
 test('财务汇总与明细按时间结算、原币估值、缺失状态和字段白名单', async () => {
   const a = await account(), b = await account();
-  const key = (await call(a,'POST','/finance-api-key')).json().key;
+  const key = (await call(a,'POST','/bill-api-key')).json().key;
   const get = async (path='summary') => {
     const result = await call({accessToken:key},'GET','/finance/'+path);
     assert.equal(result.statusCode,200,path);
@@ -498,7 +504,7 @@ test('财务汇总与明细按时间结算、原币估值、缺失状态和字�
   assert.equal((await call(a,'GET','/sync/pull')).json().financeQuotesEnabled,true);
   assert.equal((await call(b,'GET','/sync/pull')).json().financeQuotesEnabled,false);
   assert.equal(await transaction(pool,b.user.id,async db=>(await db.query('SELECT 1 FROM finance_quotes WHERE user_id=$1',[a.user.id])).rowCount),0);
-  await call(a,'DELETE','/finance-api-key');
+  await call(a,'DELETE','/bill-api-key');
   assert.equal((await upload([q])).json().updated,0);
   assert.equal(await transaction(pool,a.user.id,async db=>(await db.query('SELECT 1 FROM finance_quotes')).rowCount),0);
 });

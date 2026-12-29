@@ -18,7 +18,7 @@ export interface CloudStatus {
 export interface RestoreTicket {
   id: string; epoch: number; revision: number; localRevision: number; accountId: string;
 }
-interface ReadKeyOptions { accountId: string; scope: 'bill' | 'finance' }
+interface ReadKeyOptions { accountId: string }
 interface CloudPlugin {
   getStatus(): Promise<CloudStatus>;
   testConnection(): Promise<{ok:boolean;protocolVersion:number}>;

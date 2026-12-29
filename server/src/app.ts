@@ -118,7 +118,6 @@ export function buildApp(pool:pg.Pool,masterKey:string, nowMs: () => number = Da
       await db.query('UPDATE users SET password_hash=$2 WHERE id=$1',[session.user_id,encoded]);
       await db.query('DELETE FROM sessions WHERE user_id=$1',[session.user_id]);
       await db.query('DELETE FROM bill_api_keys WHERE user_id=$1',[session.user_id]);
-      await db.query('DELETE FROM finance_api_keys WHERE user_id=$1',[session.user_id]);
       await db.query('DELETE FROM finance_quotes WHERE user_id=$1',[session.user_id]);
     });
     return newSession(session.user_id,session.username);
@@ -139,7 +138,7 @@ export function buildApp(pool:pg.Pool,masterKey:string, nowMs: () => number = Da
     const data=z.object({cursor:z.coerce.number().int().nonnegative().default(0),epoch:z.coerce.number().int().positive().optional()}).strict().parse(req.query);
     return transaction(pool,session.user_id,async db=>{
       const page = await pullWallet(db,session.user_id,secrets,data.cursor,data.epoch);
-      const finance = await db.query('SELECT 1 FROM finance_api_keys WHERE user_id=$1',[session.user_id]);
+      const finance = await db.query('SELECT 1 FROM bill_api_keys WHERE user_id=$1',[session.user_id]);
       return {...page, supportsCaptureLogs:true, financeQuotesEnabled: Boolean(finance.rowCount)};
     });
   });

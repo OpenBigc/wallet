@@ -17,10 +17,6 @@ CREATE TABLE IF NOT EXISTS bill_api_keys (
  key_hash text UNIQUE NOT NULL, encrypted_key text
 );
 ALTER TABLE bill_api_keys ADD COLUMN IF NOT EXISTS encrypted_key text;
-CREATE TABLE IF NOT EXISTS finance_api_keys (
- user_id uuid PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
- key_hash text UNIQUE NOT NULL
-);
 CREATE TABLE IF NOT EXISTS finance_quotes (
  user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,
  asset_type text NOT NULL, code text NOT NULL, price double precision NOT NULL,

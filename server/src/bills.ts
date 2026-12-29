@@ -1,8 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { Pool } from 'pg';
 import { z } from 'zod';
-import { hash } from './crypto.js';
-import { transaction } from './db.js';
+import { withReadKey } from './readKeys.js';
 import { HttpError } from './protocol.js';
 
 const cursorSchema = z.tuple([z.string().regex(/^\d{4}-\d{2}-\d{2}$/), z.string().min(1).max(200)]);
@@ -30,16 +29,11 @@ export const externalBill = `NOT (bill.value->>'type' = 'income' AND bill.value-
         )`;
 
 export function registerBills(app: FastifyInstance, pool: Pool) {
-  app.get('/api/v1/bills', async req => {
-    const credential = /^Bearer (wkb_[A-Za-z0-9_-]{43})$/i.exec(req.headers.authorization ?? '')?.[1];
-    if (!credential) throw new HttpError(401, '账单密钥无效');
-    const key = (await pool.query('SELECT user_id FROM bill_api_keys WHERE key_hash=$1', [hash(credential)])).rows[0];
-    if (!key) throw new HttpError(401, '账单密钥无效');
-
+  app.get('/api/v1/bills', req => withReadKey(pool, req.headers.authorization, async (db, userId) => {
     const { from, to, type, limit = 50, cursor } = billQuery.parse(req.query);
     if (from && to && from > to) throw new HttpError(400, '开始日期晚于结束日期');
     const [cursorDate, cursorId] = cursor ? decodeCursor(cursor) : [null, null];
-    const rows = await transaction(pool, key.user_id, async db => (await db.query(`
+    const rows = (await db.query(`
       SELECT bill.id, bill.value->'amount' AS amount, bill.value->>'type' AS type,
         bill.value->>'date' AS date, bill.value->>'note' AS note,
         bill.value->>'categoryId' AS "categoryId", category.value->>'name' AS "categoryName",
@@ -54,7 +48,7 @@ export function registerBills(app: FastifyInstance, pool: Pool) {
         AND ($4::text IS NULL OR bill.value->>'type' = $4)
         AND ($5::text IS NULL OR (left(bill.value->>'date', 10), bill.id) < ($5, $6::text))
       ORDER BY day DESC, bill.id DESC LIMIT $7
-    `, [key.user_id, from, to, type, cursorDate, cursorId, limit + 1])).rows);
+    `, [userId, from, to, type, cursorDate, cursorId, limit + 1])).rows;
     const page = rows.slice(0, limit);
     const last = page.at(-1);
     return {
@@ -62,5 +56,5 @@ export function registerBills(app: FastifyInstance, pool: Pool) {
       nextCursor: rows.length > limit && last
         ? Buffer.from(JSON.stringify([last.day, last.id])).toString('base64url') : null,
     };
-  });
+  }));
 }

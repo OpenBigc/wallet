@@ -44,7 +44,7 @@
 
 ## 协议
 
-业务接口位于 /api/v1。账户管理与同步使用 Bearer 登录令牌，账单查询使用独立账单密钥。注册、登录、刷新、更新和行情接口公开提供。服务端根据凭据确定数据归属。
+业务接口位于 /api/v1。账户管理与同步使用 Bearer 登录令牌，账单与财务查询共用一把只读 API 密钥。注册、登录、刷新、更新和行情接口公开提供。服务端根据凭据确定数据归属。
 
 | 接口 | 用途 |
 | --- | --- |
@@ -55,8 +55,7 @@
 | GET /sync/pull?cursor=0&epoch=1 | 分页返回 changes、nextCursor、epoch、hasMore |
 | POST /backup/restore | id、epoch、revision、data |
 | GET、POST、DELETE /bill-api-key | 查看密钥状态、生成或更换密钥、撤销密钥 |
-| GET /bills | 使用账单密钥查询已同步的收支账单 |
-| GET、POST、DELETE /finance-api-key | 登录会话查看状态、生成或轮换、撤销独立的财务只读密钥 |
+| GET /bills | 使用只读密钥查询已同步的收支账单 |
 | GET /finance/* | 使用财务只读密钥查询汇总与明细 |
 | POST /sync/finance-quotes | 仅登录会话同步估值所需的报价 |
 | GET /health | 数据库连通性与协议版本 |
@@ -69,13 +68,13 @@ records 保存当前记录及删除标记；所有账本表启用强制 RLS。�
 
 ### 账单查询
 
-在 Android 应用的「设置 → 云端账户 → 账单 API 密钥」中生成、查看和复制完整密钥。每个账户同时有一把有效密钥。更换、撤销、修改或重置账户密码会使当前密钥失效。服务端加密保存密钥，并使用 SHA-256 摘要验证账单请求。曾只保存摘要的旧密钥可以继续查询账单，更换后可以查看完整密钥。
+在 Android 应用的「设置 → 云端账户 → 只读 API 密钥」中生成、查看和复制完整密钥。每个账户同时有一把有效密钥。更换、撤销、修改或重置账户密码会使当前密钥失效。服务端加密保存密钥，并使用 SHA-256 摘要验证只读请求。曾只保存摘要的旧密钥可以继续查询账单，更换后可以查看完整密钥。
 
-在 AI 工具的密钥配置中保存账单密钥，用 HTTPS 请求并将密钥放入 `Authorization` 请求头。例如，使用已设置的 `WALLET_BILL_KEY` 查询 9 月支出：
+在 AI 工具的密钥配置中保存只读密钥，用 HTTPS 请求并将密钥放入 `Authorization` 请求头。例如，使用已设置的 `WALLET_BILL_KEY` 查询 9 月支出：
 
 ```powershell
 Invoke-RestMethod 'https://wallet.kaida.sbs/api/v1/bills?from=2026-09-01&to=2026-09-30&type=expense' `
-  -Headers @{ Authorization = "Bearer $env:WALLET_BILL_KEY" }
+  -UserAgent 'Dot-Wallet-ReadOnly-Check/1.0' -MaximumRedirection 0 -Headers @{ Authorization = "Bearer $env:WALLET_BILL_KEY" }
 ```
 
 | 可选参数 | 说明 |
@@ -89,13 +88,13 @@ Invoke-RestMethod 'https://wallet.kaida.sbs/api/v1/bills?from=2026-09-01&to=2026
 
 ### 财务只读查询
 
-更新 Android 后，在「设置 → 云端账户 → 财务只读 API 密钥」生成密钥。仅在生成时返回明文，服务端只存摘要。密钥离开该页面后无法重新获取，可更换或撤销。改密、重置密码也会撤销授权。旧账单密钥仍只能访问 `/bills`，两把密钥独立，财务密钥用 `/finance/bills` 查收支。查询权限不包含账户、同步、恢复、模型或识别日志。
+直接使用原有的 `WALLET_BILL_KEY` 访问 `/bills` 和全部 `/finance/*` 接口。已有密钥无需更换或重新配置。更换或撤销一次即同时影响所有查询。只允许读取所属账户的财务数据，不提供写入、账户管理、原始同步、恢复、模型或识别日志访问。
 
-在 Dot 使用此前保存账单密钥的受保护凭据入口，另存为 `WALLET_FINANCE_KEY`，仅对 Wallet 的 HTTPS 请求注入。若当前入口不能保护密钥，不要粘贴到聊天、脚本、日志或网址。关闭重定向，禁用请求头和响应正文日志。下面的 PowerShell 示例只显示字段名。
+在 Dot 沿用现有受保护凭据，仅对 Wallet 的 HTTPS 请求注入。关闭重定向，禁用请求头和响应正文日志。下面的 PowerShell 示例只显示字段名。
 
 ```powershell
 $base = 'https://wallet.kaida.sbs/api/v1/finance'
-$headers = @{Authorization = "Bearer $env:WALLET_FINANCE_KEY"}
+$headers = @{Authorization = "Bearer $env:WALLET_BILL_KEY"}
 $result = Invoke-RestMethod "$base/summary" -UserAgent 'Dot-Wallet-ReadOnly-Check/1.0' -Headers $headers -MaximumRedirection 0
 $result.PSObject.Properties.Name
 ```
@@ -118,7 +117,7 @@ $result.PSObject.Properties.Name
 
 现金沿用手机算法，以期初人民币金额和设置时刻为界。普通收支按创建时间计入，已结算交易按结算时间或创建时间、原币和更正金额计入，排除待成交及作废项。缺少可用时间的记录不参与余额变动，数量见 `excludedUndatedBills` 和 `excludedUndatedTrades`。定投计划、周期规则、历史收益不重复入账。持仓直接用当前份额，按报价乘份额，再按美元汇率折算。总资产为现金加市值，缺期初、所需汇率或持仓价格时相应合计为 null。不要将 null 当零。
 
-启用财务授权后，手机同步时单独上传有效的持仓报价与美元汇率。报价来自手机资产页缓存，非实时行情。查看 `quoteDate`、`periodEnd`、`syncedAt` 和 `valuation` 判断时效和缺项。旧客户端不上传报价。行情失败不阻塞账本同步，下次再试，期间可能沿用旧价。撤销授权、改密和覆盖恢复清理云端报价。
+启用只读密钥后，手机同步时单独上传有效的持仓报价与美元汇率。报价来自手机资产页缓存，非实时行情。查看 `quoteDate`、`periodEnd`、`syncedAt` 和 `valuation` 判断时效和缺项。旧客户端不上传报价。行情失败不阻塞账本同步，下次再试，期间可能沿用旧价。撤销授权、改密和覆盖恢复清理云端报价。
 
 ## 备份和还原
 

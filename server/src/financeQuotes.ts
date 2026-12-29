@@ -14,7 +14,7 @@ export const quoteUpload = z.object({
 
 // 仅登录会话可上传。与撤销、恢复串行化，旧设备不能用较早行情覆盖新数据。
 export async function saveQuotes(db: DB, userId: string, input: z.infer<typeof quoteUpload>) {
-  const key = await db.query('SELECT 1 FROM finance_api_keys WHERE user_id=$1 FOR SHARE', [userId]);
+  const key = await db.query('SELECT 1 FROM bill_api_keys WHERE user_id=$1 FOR SHARE', [userId]);
   if (!key.rowCount) return { updated: 0 };
   const wallet = await db.query('SELECT epoch FROM wallets WHERE user_id=$1 FOR SHARE', [userId]);
   if (Number(wallet.rows[0].epoch) !== input.epoch) throw new HttpError(409, '账本已变更');

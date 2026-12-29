@@ -51,28 +51,29 @@ export function registerReadKeys(
 
   app.delete(keyPath, keyMutationOptions, async req => changeKey(req.headers.authorization, async (db, userId) => {
     await db.query('DELETE FROM bill_api_keys WHERE user_id=$1', [userId]);
-    return { active: false };
-  }));
-
-  const financePath = '/api/v1/finance-api-key';
-  app.get(financePath, async req => {
-    const session = await authenticate(req.headers.authorization);
-    const result = await pool.query('SELECT 1 FROM finance_api_keys WHERE user_id=$1', [session.user_id]);
-    return { active: Boolean(result.rowCount) };
-  });
-
-  app.post(financePath, keyMutationOptions, async req => changeKey(req.headers.authorization, async (db, userId) => {
-    const key = 'wkf_' + token();
-    await db.query(`
-      INSERT INTO finance_api_keys(user_id, key_hash) VALUES($1, $2)
-      ON CONFLICT(user_id) DO UPDATE SET key_hash=EXCLUDED.key_hash
-    `, [userId, hash(key)]);
-    return { key };
-  }));
-
-  app.delete(financePath, keyMutationOptions, async req => changeKey(req.headers.authorization, async (db, userId) => {
-    await db.query('DELETE FROM finance_api_keys WHERE user_id=$1', [userId]);
     await db.query('DELETE FROM finance_quotes WHERE user_id=$1', [userId]);
     return { active: false };
   }));
+}
+
+// 沿用原账单密钥，所有只读入口在同一个账户快照内复核授权。
+export async function withReadKey<T>(
+  pool: Pool, header: string | undefined,
+  read: (db: DB, userId: string, changedAt: Date | null) => Promise<T>,
+) {
+  const credential = /^Bearer (wkb_[A-Za-z0-9_-]{43})$/i.exec(header ?? '')?.[1];
+  const invalid = new HttpError(401, '只读密钥无效');
+  if (!credential) throw invalid;
+  const digest = hash(credential);
+  const key = (await pool.query('SELECT user_id FROM bill_api_keys WHERE key_hash=$1', [digest])).rows[0];
+  if (!key) throw invalid;
+  const userId = key.user_id;
+  return transaction(pool, userId, async db => {
+    const state = (await db.query(`
+      SELECT w.changed_at FROM wallets w JOIN bill_api_keys k USING(user_id)
+      WHERE w.user_id=$1 AND k.key_hash=$2
+    `, [userId, digest])).rows[0];
+    if (!state) throw invalid;
+    return read(db, userId, state.changed_at);
+  }, true);
 }

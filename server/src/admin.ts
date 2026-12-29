@@ -17,7 +17,6 @@ try {
       await db.query('UPDATE users SET password_hash=$2 WHERE id=$1',[user.id,encoded]);
       await db.query('DELETE FROM sessions WHERE user_id=$1',[user.id]);
       await db.query('DELETE FROM bill_api_keys WHERE user_id=$1',[user.id]);
-      await db.query('DELETE FROM finance_api_keys WHERE user_id=$1',[user.id]);
       await db.query('DELETE FROM finance_quotes WHERE user_id=$1',[user.id]);
     });
     console.log('密码已重置，所有会话和只读密钥已撤销');
