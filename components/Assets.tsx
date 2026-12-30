@@ -5,13 +5,13 @@ import { inferAssetCurrency, inferAssetMarket, isDelayedSettlementFund, normaliz
 import { calculateCashBalance, getAssetTradeCashAmount } from '../services/cashBalance';
 import { createAssetTrade } from '../services/assetTransactions';
 import { calculateWealthFreedom } from '../services/wealthFreedom';
-import { apply, editHolding, filterHolding, go, now, quotes, quoteStatus, run, save, selectedHolding, selectedId, today, uid, wallet } from '../services/session';
+import { apply, editHolding, filterHolding, go, now, quotes, quoteStatus, report, run, save, selectedHolding, selectedId, today, uid, wallet } from '../services/session';
 import { deleteNativeAssetHolding, deleteNativeAssetRecurringPlan, saveNativeAssetHolding, saveNativeAssetRecurringPlan, syncNativeAssetQuotes, updateNativeAssetTradeCash } from '../services/walletStore';
 import { importHoldings } from '../services/importHoldings';
 import { confirm, toast } from '../services/host';
 import { linkTradeInputs, type TradeInputField } from './Analysis';
 import { external } from './Bills';
-import { Button, Choice, Day, Donut, Field, LineItem, card, row, muted, title, money } from './UI';
+import { Button, Choice, Day, Donut, Field, LineItem, Segmented, card, row, muted, title, money } from './UI';
 import type { AssetHolding, AssetRecurringFrequency, AssetTradeRecord } from '../types';
 
 const positions = () => buildAssetPositions(wallet().assetHoldings, wallet().assetQuoteCache);
@@ -69,36 +69,31 @@ export function Assets() {
   const latest = computed(() => weekly().find(h => h.date === weekEnd()));
   return <View class="gap-3">
     <View class={card}>
-      <View class={row}><Text class="flex-1 text-slate-500">总资产 · 人民币</Text><Button small label={hidden() ? '显示金额' : '隐藏金额'} press={async () => {
-        hidden.set(!hidden()); await Storage.setItem('hideAssetAmounts', String(hidden()));
-      }} /></View>
-      <Text class="text-3xl font-bold text-teal-900">{mask(money(total()))}</Text>
+      <View class={row}><Text class="flex-1 text-sm text-zinc-500">总资产</Text><View role="button" accessibilityLabel={hidden()?'显示金额':'隐藏金额'} class="h-11 w-11 items-center justify-center" onPress={async()=>{hidden.set(!hidden());await Storage.setItem('hideAssetAmounts',String(hidden()));}}><Text class="text-xl text-zinc-600">{hidden()?'◉':'◎'}</Text></View><Text class="text-xs text-zinc-500">{quoteStatus()||''}</Text></View>
+      <Text class="text-[clamp(1.75rem,8vw,2.5rem)] leading-tight tracking-tight font-bold text-zinc-950">{mask(money(total()))}</Text>
       {converted().length < all().length || (balance()?.USD && !rate()) ? <Text class={muted}>部分资产未计入</Text> : null}
-      <LineItem label="持有收益" value={mask(`${money(summary().totalProfit)}  ${percent(summary().totalProfitRate)}`)} />
-      <LineItem label="周收益" detail={weekEnd()} value={mask(latest() ? money(latest()!.dailyProfit) : '暂无')} press={() => details(() => go('收益分析'))} />
-      <LineItem label="现金余额" value={mask(balance() ? money(balance()!.CNY) : '未设置')} detail={balance()?.USD ? mask(`${money(balance()!.USD, true)} · USD/CNY ${rate() || '暂无'}`) : ''} press={() => details(() => go('现金余额'))} />
-      <Text class={muted}>{quoteStatus() || (summary().latestSyncedAt ? `行情更新 ${summary().latestSyncedAt.slice(0, 10)}` : '暂无行情')}</Text>
+      <View class="flex-row gap-4 py-3"><View class="flex-1"><Text class={muted}>持有收益</Text><Text class="mt-1 text-lg font-semibold" style={{color:summary().totalProfit>=0?'#b91c1c':'#047857'}}>{mask(`${summary().totalProfit>=0?'+':''}${money(summary().totalProfit)}`)}</Text><Text class={muted}>{mask(percent(summary().totalProfitRate))}</Text></View><View role="button" accessibilityLabel="周收益" class="flex-1 border-l border-zinc-200 pl-4" onPress={()=>details(()=>go('收益分析'))}><Text class={muted}>周收益 {weekEnd().slice(5).replace('-','/')}</Text><Text class="mt-1 text-lg font-semibold" style={{color:(latest()?.dailyProfit??0)>=0?'#b91c1c':'#047857'}}>{mask(latest()?`${latest()!.dailyProfit>=0?'+':''}${money(latest()!.dailyProfit)}`:'暂无')}</Text>{latest()?<Text class={muted}>{mask(percent(latest()!.dailyProfitRate))}</Text>:null}</View></View>
+      <View class="mt-2 border-t border-zinc-200"><LineItem label="现金余额" value={mask(balance()?money(balance()!.CNY):'未设置')} detail={balance()?.USD?mask(`${money(balance()!.USD,true)} · USD/CNY ${rate()||'暂无'}`):''} press={()=>details(()=>go('现金余额'))}/></View>
+    </View>
+    <View class="rounded-2xl border border-zinc-200 bg-zinc-50 px-3 py-3"><View class="flex-row items-center"><Text class="flex-1 text-sm font-semibold text-zinc-950">财务自由 FIRE</Text><Text class="text-sm font-semibold">{mask(fire().fireProgressPercent===null?'暂无':percent(fire().fireProgressPercent!))}</Text></View>
+      {!hidden()&&fire().fireProgressPercent!==null?<View class="mt-2 h-1.5 overflow-hidden rounded-full bg-zinc-200"><View class="h-full rounded-full bg-zinc-900" style={{width:`${Math.min(100,fire().fireProgressPercent!)}%`}}/></View>:null}
+      <Text class={`mt-2 text-xs text-zinc-600 ${!hidden()?'':'hidden'}`}>目标资产 {fire().fireTargetAssets?money(fire().fireTargetAssets!):'暂无'}　日均支出 {money(fire().avgDailyExpense)}</Text>
+    </View>
+    <View class="grid grid-cols-4 gap-2">
+      {[{label:'添加资产',icon:'＋',fn:()=>editHolding(),primary:true},{label:'交易记录',icon:'▤',fn:()=>details(()=>{filterHolding.set('');go('交易记录');})},{label:'截图导入',icon:'▧',fn:()=>run(importHoldings)},{label:'定投管理',icon:'◷',fn:()=>details(()=>{selectedId.set('');go('定投计划');})}].map(a=><View role="button" accessibilityLabel={a.label} onPress={()=>Promise.resolve(a.fn()).catch(report)} class={`h-16 rounded-xl items-center justify-center gap-1 ${a.primary?'bg-zinc-950':'bg-zinc-100'}`}><Text class={`text-lg ${a.primary?'text-white':'text-zinc-950'}`}>{a.icon}</Text><Text class={`text-[11px] ${a.primary?'text-white':'text-zinc-950'}`}>{a.label}</Text></View>)}
     </View>
     <View class={card}>
-      <LineItem label="财务自由 FIRE" value={mask(fire().fireProgressPercent === null ? '暂无' : percent(fire().fireProgressPercent!))}
-        detail={mask(`日均 ${money(fire().avgDailyExpense)} · 可用 ${fire().days === null ? '—' : Math.floor(fire().days!)} 天`)} />
-      <Text class={muted}>{mask(`目标资产  ${fire().fireTargetAssets ? money(fire().fireTargetAssets!) : '暂无'} · ${fire().periodDays} 天支出 ${money(fire().periodExpense)}`)}</Text>
-    </View>
-    <View class={row}><Button grow primary label="添加资产" press={() => editHolding()} /><Button grow label="截图导入" press={() => run(importHoldings)} /></View>
-    <View class={row}><Button small grow label="交易记录" press={() => details(() => { filterHolding.set(''); go('交易记录'); })} />
-      <Button small grow label="定投计划" press={() => details(() => { selectedId.set(''); go('定投计划'); })} />
-      <Button small grow label="刷新行情" press={() => quotes(true)} /></View>
-    <View class={card}>
-      <View class={row}><Text class="flex-1 font-bold text-lg text-slate-900">我的持仓 · {all().length}</Text>
-        {sort() !== 'custom' && sort() !== 'default' ? <Button small label={descending() ? '降序' : '升序'} press={() => { descending.set(!descending()); return Storage.setItem('descending', String(descending())); }} /> : null}</View>
-      <Choice values={sortModes} selected={sort()} change={v => { sort.set(v); void Storage.setItem('sort', v); }} />
+      <View class="flex-row items-center"><Text class="flex-1 text-base font-semibold text-zinc-950">我的持仓 <Text class="text-sm font-normal text-zinc-500">{all().length}</Text></Text>{all().length>1?<View role="button" accessibilityLabel="持仓排序" class="px-2" onPress={()=>sort.set(sort()==='custom'?'default':'custom')}><Text class="text-xs text-zinc-500">{sortModes[sort()]}　⌄</Text></View>:null}</View>
+      {sort()==='custom'&&all().length>1?<View class={row}><Button small label="默认排序" press={()=>sort.set('default')}/><Button small label="调整" primary press={()=>sort.set('custom')}/></View>:null}
       {!all().length ? <Text class={muted}>暂无持仓</Text> : null}
       {sorted().map((p, index) => {
         const usd = p.holding.market === 'us', quoted = (p.quote?.price ?? 0) > 0;
         const value = converted().find(c => c.holding.id === p.holding.id)?.marketValue;
-        return <View><LineItem label={getAssetDisplayName(p.holding, p.quote)} press={() => details(() => editHolding(p.holding))}
-          detail={`${p.holding.code} · ${mask(quoted ? `${money(p.profit, usd)}  ${percent(p.profitRate)}` : p.quote?.error || '暂无行情')}`}
-          value={mask(quoted ? `${money(p.marketValue, usd)}${value && total() > 0 ? `\n${percent(value / total() * 100)}` : ''}` : '—')} />
+        return <View class="border-t border-zinc-200"><View role="button" class="grid grid-cols-3 items-center gap-2 py-3" onPress={()=>details(()=>editHolding(p.holding))}>
+          <View class="gap-1"><Text class="text-sm font-semibold text-zinc-950">{getAssetDisplayName(p.holding,p.quote)}</Text><Text class="text-xs text-zinc-500">{p.holding.market==='us'?'美股':p.holding.assetType==='fund'?'基金':'A股'} {p.holding.market==='us'?'':p.holding.code}</Text></View>
+          <View class="items-end gap-1"><Text class="text-sm font-semibold text-zinc-950">{mask(quoted?money(p.marketValue,usd):'暂无')}</Text><Text class="text-xs text-zinc-500">{mask(value&&total()>0?`${(value/total()*100).toFixed(1)}%`:quoted?'暂无':'')}</Text></View>
+          <View class="items-end gap-1"><Text class="text-sm font-semibold" style={{color:p.profit>=0?'#b91c1c':'#047857'}}>{mask(quoted?`${p.profit>=0?'+':''}${money(p.profit,usd)}`:'暂无')}</Text><Text class="text-xs" style={{color:p.profitRate>=0?'#b91c1c':'#047857'}}>{mask(quoted?percent(p.profitRate):'')}</Text></View>
+        </View>
           {sort() === 'custom' && sorted().length > 1 ? <View class={row}>
             {index > 0 ? <Button small label="上移" press={() => move(index, -1)} /> : null}
             {index < sorted().length - 1 ? <Button small label="下移" press={() => move(index, 1)} /> : null}

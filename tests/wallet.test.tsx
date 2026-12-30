@@ -30,7 +30,7 @@ test('四个原生页签与二级页面返回', async () => {
   await app.press('统计');
   expect(app.texts()).toContain('收支趋势');
   await app.press('资产');
-  expect(app.texts()).toContain('我的持仓 · 0');
+  expect(app.texts()).toContain('我的持仓 0');
   await app.press('设置');
   await app.press('模型设置');
   expect(app.texts()).toContain('模型名称');
@@ -39,7 +39,7 @@ test('四个原生页签与二级页面返回', async () => {
 });
 test('计算器保存账单，写入当前账户', async () => {
   const app = await launch();
-  await app.press('＋记账');
+  await app.press('记账');
   await app.press('餐饮');
   await app.press('6');
   await app.press('×');
@@ -65,18 +65,18 @@ test('原账本的持仓、交易、周收益和定投', async () => {
   expect(app.texts()).toContain('测试基金 · 加仓');
   expect(app.texts()).toContain('¥13.20');
   await app.press('返回');
-  await app.press('定投计划');
+  await app.press('定投管理');
   expect(app.value('id:定投金额')).toBe('50');
 });
 
 test('账户切换时退出编辑页，允许新账户较低的修订号', async () => {
   let current = { ...initial };
   const app = await launch(initial, { 'WalletData.loadSnapshot': () => current });
-  await app.press('＋记账');
+  await app.press('记账');
   current = { ...initial, localRevision: 1, cloudAccountId: 'second' };
   await app.host.send('cloudChanged', {dataChanged:true});
   expect(app.texts()).toContain('我的账本');
-  expect(app.texts()).not.toContain('保存账单');
+  expect(app.texts()).not.toContain('保存');
 });
 
 test('备份只导出允许的集合，坏文件不能覆盖账本', async () => {
@@ -95,8 +95,8 @@ test('通知深链定位账单，未改摘要时保留原有商户和备注', as
   const bill = { id:'a', categoryId:'food', type:'expense', amount:18, date:'2026-01-05', merchantName:'餐厅', note:'午餐' };
   const app = await launch({ ...initial, transactions:[bill] });
   await app.host.send('deepLinkReceived', {url:'smartwallet://transaction/a/edit'});
-  expect(app.texts()).toContain('编辑账单');
-  await app.press('保存账单');
+  expect(app.texts()).toContain('更新');
+  await app.press('更新');
   const call = app.host.calls().find(c => c.name === 'WalletData.upsertTransaction')!;
   const value = (call.data as {transaction: Transaction}).transaction;
   expect(value.note).toBe('午餐');

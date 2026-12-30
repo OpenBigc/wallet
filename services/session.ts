@@ -11,6 +11,8 @@ import { toast } from './host';
 export const tabs = ['账单', '资产', '统计', '设置'] as const;
 export type Page = typeof tabs[number] | '记账' | '编辑账单' | '新建持仓' | '持仓详情' | '交易记录' | '定投计划' | '收益分析' | '现金余额' | '云账户' | '备份与恢复' | '自动记账' | '识别记录' | '模型设置' | '偏好设置' | '应用更新' | '只读 API' | '分类明细';
 export const page = signal<Page>('账单');
+export const billBackground = signal<Page>('账单');
+export const assetBackground = signal<Page>('资产');
 const history: Page[] = [];
 export const wallet = signal<WalletSnapshot>(buildDefaultSnapshot());
 export const cloud = signal<CloudStatus | null>(null);
@@ -43,10 +45,12 @@ export function back() {
   return true;
 }
 export function editBill(t?: Transaction) {
+  billBackground.set(t ? page() : (page() === '账单' || page() === '统计' ? page() : '账单'));
   selectedId.set(t?.id ?? '');
   go(t ? '编辑账单' : '记账');
 }
 export function editHolding(h?: AssetHolding) {
+  assetBackground.set(page() === '资产' || page() === '持仓详情' ? '资产' : page());
   selectedId.set(h?.id ?? '');
   go(h ? '持仓详情' : '新建持仓');
 }

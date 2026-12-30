@@ -1,6 +1,9 @@
 {
   "name": "记账",
   "id": "com.smartwallet.app",
+  "theme": {
+    "colors": {"primary":"#09090b","secondary":"#52525b","accent":"#f4f4f5","success":"#047857","danger":"#b91c1c","warning":"#92400e","background":"#ffffff","surface":"#fafafa","border":"#e4e4e7"}
+  },
   "capabilities": {
     "host": ["WalletData.*", "ScreenCaptureBookkeeping.*", "CloudSync.*", "AppUpdate.*", "Android.*"]
   }
