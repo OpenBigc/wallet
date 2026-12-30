@@ -1,7 +1,7 @@
-import { Dumbbell } from 'lucide-react';
+
 import { describe, expect, it } from 'vitest';
 
-import { DEFAULT_CATEGORIES, getIconComponent, mergeDefaultCategories } from './constants';
+import { DEFAULT_CATEGORIES, categorySymbol, mergeDefaultCategories } from './constants';
 import { Category } from './types';
 
 describe('mergeDefaultCategories', () => {
@@ -26,7 +26,7 @@ describe('mergeDefaultCategories', () => {
     const sports = mergeDefaultCategories([legacySports]).filter((category) => category.id === legacySports.id);
 
     expect(sports).toEqual([{ ...legacySports, icon: 'Dumbbell' }]);
-    expect(getIconComponent(sports[0].icon)).toBe(Dumbbell);
+    expect(categorySymbol(sports[0].icon)).toBe('🏋');
     expect(legacySports.icon).toBe('Star');
   });
 

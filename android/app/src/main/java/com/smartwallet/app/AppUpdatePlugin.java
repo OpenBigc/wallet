@@ -6,11 +6,6 @@ import android.content.pm.PackageManager;
 import android.net.Uri;
 import android.provider.Settings;
 import androidx.core.content.FileProvider;
-import com.getcapacitor.JSObject;
-import com.getcapacitor.Plugin;
-import com.getcapacitor.PluginCall;
-import com.getcapacitor.PluginMethod;
-import com.getcapacitor.annotation.CapacitorPlugin;
 import com.smartwallet.app.data.CloudSync;
 import org.json.JSONObject;
 import java.io.*;
@@ -20,8 +15,8 @@ import java.security.MessageDigest;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
-@CapacitorPlugin(name = "AppUpdate")
-public final class AppUpdatePlugin extends Plugin {
+public final class AppUpdatePlugin extends HostModule {
+    @Override protected void handleOnDestroy() { executor.shutdown(); }
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private JSONObject release;
     private File readyApk;
@@ -67,7 +62,7 @@ public final class AppUpdatePlugin extends Plugin {
                 }
                 release = candidate != null && candidate.getLong("versionCode") > current.getLongVersionCode() ? candidate : null;
                 readyApk = null;
-                JSObject result = new JSObject();
+                JSONObject result = new JSONObject();
                 result.put("currentVersion", current.versionName);
                 result.put("available", release != null);
                 result.put("release", release == null ? JSONObject.NULL : release);
@@ -113,7 +108,7 @@ public final class AppUpdatePlugin extends Plugin {
                         output.write(buffer, 0, count);
                         int percent = (int) (received * 100 / expectedSize);
                         if (percent != lastPercent) {
-                            JSObject progress = new JSObject(); progress.put("percent", percent);
+                            JSONObject progress = new JSONObject(); progress.put("percent", percent);
                             notifyListeners("downloadProgress", progress); lastPercent = percent;
                         }
                     }
@@ -152,7 +147,7 @@ public final class AppUpdatePlugin extends Plugin {
                             getActivity().startActivity(new Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                                 Uri.parse("package:" + getContext().getPackageName())));
                         } else { openInstaller(); }
-                        JSObject result = new JSObject(); result.put("permissionRequired", !permitted); call.resolve(result);
+                        JSONObject result = new JSONObject(); result.put("permissionRequired", !permitted); call.resolve(result);
                     } catch (Exception error) { awaitingPermission = false; call.reject("无法打开安装程序"); }
                 });
             } catch (Exception error) { call.reject(error.getMessage()); }
@@ -170,11 +165,11 @@ public final class AppUpdatePlugin extends Plugin {
     @Override protected void handleOnResume() {
         if (!awaitingPermission) return;
         awaitingPermission = false;
-        JSObject result = new JSObject();
+        JSONObject result = new JSONObject();
         try {
             if (getContext().getPackageManager().canRequestPackageInstalls()) { openInstaller(); result.put("status", "opened"); }
             else { result.put("status", "permissionDenied"); }
-        } catch (Exception error) { result.put("status", "failed"); }
+        } catch (Exception error) { result = new JSONObject(java.util.Collections.singletonMap("status", "failed")); }
         notifyListeners("installStatus", result);
     }
 }

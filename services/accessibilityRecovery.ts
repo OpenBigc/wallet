@@ -1,4 +1,4 @@
-import { registerPlugin } from '@capacitor/core';
+import { nativeModule } from './host';
 
 export interface RecoveryStatus {
   secureSettingsGranted: boolean;
@@ -19,7 +19,7 @@ interface RecoveryPlugin {
   openRecoveryNotificationSettings(): Promise<void>;
 }
 
-export const RecoveryAccess = registerPlugin<RecoveryPlugin>('ScreenCaptureBookkeeping');
+export const RecoveryAccess = nativeModule<RecoveryPlugin>('ScreenCaptureBookkeeping');
 
 export const recoveryServiceLabel = (status: RecoveryStatus): string => {
   if (!status.accessibilityEnabled) return '未开启';

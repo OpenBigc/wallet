@@ -35,11 +35,9 @@ jobs:
           cache: gradle
       - run: npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
       - run: |
-          ./node_modules/.bin/tsc --noEmit
-          npm test
+          npm run check
       - run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-35' 'build-tools;35.0.0'
-          npm run android:sync
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
           cd android
           bash ./gradlew --no-daemon testDebugUnitTest
 
@@ -124,7 +122,7 @@ jobs:
       - name: 准备构建
         if: steps.tip.outputs.ready == 'true'
         run: |
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-35' 'build-tools;35.0.0'
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install 'platforms;android-35' 'build-tools;35.0.0' 'ndk;28.2.13676358'
           npm ci --registry=https://registry.npmjs.org --replace-registry-host=always
           npm run android:sync
       - name: 分配版本号

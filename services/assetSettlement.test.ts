@@ -1,7 +1,8 @@
-import { afterEach, expect, it, vi } from 'vitest';
+import { expect, it } from 'vitest';
 import type { AssetQuote } from '../types';
 import { processAssetRecurringPlans } from './assetSettlement';
-import { buildDefaultSnapshot, normalizeSnapshot, syncWebFundQuoteForTradeDate } from './walletStore';
+import { buildDefaultSnapshot, normalizeSnapshot } from './walletStore';
+import { selectFundNavForTradeDate } from './assetQuotes';
 
 const date = '2026-12-19';
 const fund = { assetType: 'fund' as const, code: '123456', name: 'QDII' };
@@ -21,14 +22,14 @@ const sources = {
   fetchQuote: async () => nav('2026-12-22', 5),
   fetchHistoricalQuote: async () => nav('2026-12-21'),
 };
-afterEach(() => vi.unstubAllGlobals());
-
 it('周末待成交按首个历史净值结算，重复执行不再增仓', async () => {
-  vi.stubGlobal('fetch', async () => Response.json({ Data: { LSJZList: [
-    { FSRQ: '2026-12-22', DWJZ: '5' }, { FSRQ: '2026-12-21', DWJZ: '2' },
-  ] } }));
   const { snapshot } = await processAssetRecurringPlans(setup(), { ...sources,
-    fetchHistoricalQuote: (holding, day) => syncWebFundQuoteForTradeDate(holding, day, 'eastmoney'),
+    fetchHistoricalQuote: async (_, day) => {
+      const item = selectFundNavForTradeDate([
+        { date: '2026-12-22', price: 5 }, { date: '2026-12-21', price: 2 },
+      ], day, '2026-12-22');
+      return item ? nav(item.date, item.price) : null;
+    },
   });
   expect(snapshot.assetHoldings[0]).toMatchObject({ shares: 20, costAmount: 30 });
   expect(snapshot.assetTradeRecords[0]).toMatchObject({ status: 'completed', price: 2, amount: 20 });

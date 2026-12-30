@@ -1,0 +1,7 @@
+{
+  "name": "记账",
+  "id": "com.smartwallet.app",
+  "capabilities": {
+    "host": ["WalletData.*", "ScreenCaptureBookkeeping.*", "CloudSync.*", "AppUpdate.*", "Android.*"]
+  }
+}

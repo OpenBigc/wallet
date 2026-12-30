@@ -132,7 +132,8 @@ export const processAssetRecurringPlans = async (
       continue;
     }
 
-    const execution = quote ? applyAssetRecurringPurchaseWithQuote(currentHolding, plan, quote, today) : null;
+    if (!quote) continue;
+    const execution = applyAssetRecurringPurchaseWithQuote(currentHolding, plan, quote, today);
     if (!execution) continue;
     holdings[holdingIndex] = execution.holding;
     Object.assign(plan, execution.plan);

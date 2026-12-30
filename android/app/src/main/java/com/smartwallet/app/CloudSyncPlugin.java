@@ -3,15 +3,14 @@ import android.content.ClipData;
 import android.content.ClipDescription;
 import android.content.ClipboardManager;
 import android.os.PersistableBundle;
-import com.getcapacitor.*;
-import com.getcapacitor.annotation.CapacitorPlugin;
+
 import com.smartwallet.app.data.*;
 import org.json.JSONObject;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.*;
 
-@CapacitorPlugin(name="CloudSync")
-public final class CloudSyncPlugin extends Plugin {
+public final class CloudSyncPlugin extends HostModule {
+    @Override protected void handleOnDestroy(){if(current.get()==this)current.clear();executor.shutdown();}
     private static WeakReference<CloudSyncPlugin> current=new WeakReference<>(null);
     private final ExecutorService executor=Executors.newSingleThreadExecutor();
     @Override public void load(){current=new WeakReference<>(this);}
@@ -21,15 +20,14 @@ public final class CloudSyncPlugin extends Plugin {
     public static void changed(boolean dataChanged) {
         CloudSyncPlugin plugin=current.get();
         if(plugin!=null) {
-            JSObject payload=new JSObject();payload.put("dataChanged",dataChanged);
-            plugin.notifyListeners("cloudChanged",payload);
+            plugin.notifyListeners("cloudChanged",new JSONObject(java.util.Collections.singletonMap("dataChanged",dataChanged)));
         }
     }
     private CloudSync cloud(){return new CloudSync(getContext());}
     private interface Task {JSONObject run() throws Exception;}
     private void run(PluginCall call,Task task) {
         executor.execute(()->{
-            try{call.resolve(JSObject.fromJSONObject(task.run()));}
+            try{call.resolve(task.run());}
             catch(Exception e){call.reject(e.getMessage()==null?"操作失败":e.getMessage());}
         });
     }

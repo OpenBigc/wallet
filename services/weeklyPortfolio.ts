@@ -34,7 +34,8 @@ export async function refreshPortfolio(snapshot: WalletSnapshot, fetchWeek: Fetc
     if (!isAssetQuoteCacheCurrent(rows, quotes, date, needsUsd)) { failed = true; return; }
     const positions = convertAssetPositionsToCny(buildAssetPositions(rows, quotes), getUsdCnyRate(quotes));
     const result = buildWeeklyPerformanceSnapshot(positions, quotes.find(q => key(q) === 'index:000001'), date);
-    if (result) history = mergeAssetPerformanceHistory(history, result);
+    // 升级时保留全部历史，不因补齐一周行情而移除较早记录。
+    if (result) history = mergeAssetPerformanceHistory(history, result, history.length + 1);
   };
   const basis = missing(weekEnd) ? portfolioAt(journal, weekEnd) : [];
   const targets = [...new Map([...basis, ...assetHoldings].map(h => [key(h), h])).values()];

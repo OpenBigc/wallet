@@ -12,6 +12,7 @@
 | JDK | `E:\Java\jdk-21` |
 | Android 构建工具 | `E:\AndroidStudioSDK\build-tools\36.1.0` |
 | ADB | `E:\AndroidStudioSDK\platform-tools\adb.exe` |
+| NSH / NDK | `0.11.1` / `28.2.13676358` |
 | 默认 SSH 主机 | 本机已配置的 `vps` |
 | 默认 SSH 端口 | `2222`，可用 `-Port` 指定 |
 | 版本接口 | `https://wallet.kaida.sbs/api/v1/app-updates/android` |
@@ -49,18 +50,19 @@
 
    `versionCode` 必须同时大于服务器已发布版本和需要升级的客户端版本。`versionName` 保留 Debug 标识，例如 `2.2.2-debug`；发布脚本接受字母、数字、点、下划线和连字符。不得复用已经发布的版本号。
 
-3. 完成与改动相关的检查。前端通常使用：
+3. 完成客户端检查。先生成 NSH 类型再运行类型检查、业务单测和 NSH 页面测试：
 
    ```powershell
-   npx tsc --noEmit
-   npx vitest run
+   npm ci
+   npm run check
    ```
 
    涉及 Android 原生逻辑时先设置 JDK，再运行相关测试：
 
    ```powershell
    $env:JAVA_HOME = 'E:\Java\jdk-21'
-   $env:PATH = 'E:\Java\jdk-21\bin;' + $env:PATH
+   if (!(Test-Path $env:JAVA_HOME)) { $env:JAVA_HOME = 'E:\Programs\Java\jdk-21' }
+   $env:PATH = "$env:JAVA_HOME\bin;" + $env:PATH
    Push-Location android
    try { .\gradlew.bat :app:testDebugUnitTest } finally { Pop-Location }
    ```
@@ -104,7 +106,9 @@
 安装前读取手机当前 APK，用 `apksigner verify --print-certs` 核对现有签名与新 APK 一致；不一致时保留旧应用，先备份并验证数据，不直接卸载。签名一致后执行：
 
 ```powershell
-& 'E:\AndroidStudioSDK\platform-tools\adb.exe' install -r '.\android\app\build\outputs\apk\debug\app-debug.apk'
+$adb = 'E:\AndroidStudioSDK\platform-tools\adb.exe'
+if (!(Test-Path $adb)) { $adb = 'E:\Programs\AndroidStudioSDK\platform-tools\adb.exe' }
+& $adb install -r '.\android\app\build\outputs\apk\debug\app-debug.apk'
 ```
 
 ## 服务端行为

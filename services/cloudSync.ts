@@ -1,7 +1,6 @@
-import { registerPlugin } from '@capacitor/core';
-import type { PluginListenerHandle } from '@capacitor/core';
+import { nativeModule } from './host';
 import type { WalletBackupData, WalletSnapshot } from '../types';
-import { setNativeAccountId } from './nativeScope';
+
 
 export interface CloudStatus {
   accountId: string;
@@ -34,14 +33,8 @@ interface CloudPlugin {
   restore(options:{ticket:RestoreTicket;data:WalletBackupData}): Promise<CloudStatus>;
   getRecovery(): Promise<WalletSnapshot>;
   resume(): Promise<CloudStatus>;
-  addListener(name:'cloudChanged',listener:(event:{dataChanged:boolean})=>void): Promise<PluginListenerHandle>;
 }
-export const Cloud = registerPlugin<CloudPlugin>('CloudSync');
-export async function getCloudStatus() {
-  const result=await Cloud.getStatus();
-  setNativeAccountId(result.accountId);
-  return result;
-}
+export const Cloud = nativeModule<CloudPlugin>('CloudSync');
 export function cloudStatusText(status:CloudStatus) {
   if (!status.loggedIn) return '未登录';
   if (status.recoveryRequired) return '待恢复';

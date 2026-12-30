@@ -1,6 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { DEFAULT_CAPTURE_PROMPT, loadWebSnapshot, normalizeSnapshot, saveWebSnapshot } from './walletStore';
+import { buildDefaultSnapshot, DEFAULT_CAPTURE_PROMPT, normalizeSnapshot } from './walletStore';
+import { readWebSnapshot, writeWebSnapshot as saveWebSnapshot, STORAGE_KEYS, parseStoredValue } from '../tests/legacyStorage';
+
+const loadWebSnapshot = () => {
+  const defaults = buildDefaultSnapshot();
+  return normalizeSnapshot(readWebSnapshot() ?? Object.fromEntries(Object.entries(STORAGE_KEYS).map(([key, storage]) =>
+    [key, parseStoredValue(storage, defaults[key as keyof typeof defaults])])));
+};
 
 describe('本机旧账本读取', () => {
   afterEach(() => { vi.unstubAllGlobals(); });

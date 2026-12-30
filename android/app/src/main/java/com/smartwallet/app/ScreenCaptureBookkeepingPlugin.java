@@ -1,6 +1,5 @@
 package com.smartwallet.app;
 
-import android.Manifest;
 import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
@@ -8,12 +7,6 @@ import android.os.PowerManager;
 import android.provider.Settings;
 import android.util.Log;
 import androidx.annotation.Nullable;
-import com.getcapacitor.JSObject;
-import com.getcapacitor.Plugin;
-import com.getcapacitor.PluginCall;
-import com.getcapacitor.PluginMethod;
-import com.getcapacitor.annotation.CapacitorPlugin;
-import com.getcapacitor.annotation.Permission;
 import com.smartwallet.app.accessibility.AccessibilityCaptureService;
 import com.smartwallet.app.accessibility.AccessibilityRecoveryAccess;
 import com.smartwallet.app.accessibility.RememberedPageStore;
@@ -30,11 +23,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-@CapacitorPlugin(
-    name = "ScreenCaptureBookkeeping",
-    permissions = { @Permission(strings = { Manifest.permission.POST_NOTIFICATIONS }, alias = "notifications") }
-)
-public class ScreenCaptureBookkeepingPlugin extends Plugin {
+public class ScreenCaptureBookkeepingPlugin extends HostModule {
 
     private static final String TAG = "SmartWalletCapture";
     private static final AtomicReference<WeakReference<ScreenCaptureBookkeepingPlugin>> ACTIVE_INSTANCE = new AtomicReference<>();
@@ -70,7 +59,7 @@ public class ScreenCaptureBookkeepingPlugin extends Plugin {
     }
 
     @PluginMethod
-    public void getRecoveryStatus(PluginCall call) {
+    public void getRecoveryStatus(PluginCall call) throws JSONException {
         try {
             call.resolve(AccessibilityRecoveryAccess.status(getContext()));
         } catch (RuntimeException error) {
@@ -91,8 +80,8 @@ public class ScreenCaptureBookkeepingPlugin extends Plugin {
     @PluginMethod
     public void openRecoveryBackgroundSettings(PluginCall call) {
         try {
-            JSObject result = new JSObject();
-            result.put("destination", AccessibilityRecoveryAccess.openBackgroundSettings(getContext()));
+            JSONObject result = new JSONObject();
+            safePut(result, "destination", AccessibilityRecoveryAccess.openBackgroundSettings(getContext()));
             call.resolve(result);
         } catch (RuntimeException error) {
             call.reject("无法打开后台设置", error);
@@ -218,17 +207,17 @@ public class ScreenCaptureBookkeepingPlugin extends Plugin {
         call.resolve(buildStatus());
     }
 
-    @PluginMethod
+    @PluginMethod(network = true)
     public void testModelConfig(PluginCall call) {
-        call.resolve(toJsObject(analysisClient.testConfig(repository().getLlmConfig(), repository().getCategories())));
+        call.resolve(analysisClient.testConfig(repository().getLlmConfig(), repository().getCategories()));
     }
 
     @PluginMethod
     public void consumePendingDeepLink(PluginCall call) {
         String current = pendingDeepLink;
         pendingDeepLink = null;
-        JSObject response = new JSObject();
-        response.put("url", current);
+        JSONObject response = new JSONObject();
+        safePut(response, "url", current);
         call.resolve(response);
     }
 
@@ -236,8 +225,8 @@ public class ScreenCaptureBookkeepingPlugin extends Plugin {
     public void isIgnoringBatteryOptimizations(PluginCall call) {
         PowerManager powerManager = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
         boolean ignoring = powerManager != null && powerManager.isIgnoringBatteryOptimizations(getContext().getPackageName());
-        JSObject response = new JSObject();
-        response.put("ignoring", ignoring);
+        JSONObject response = new JSONObject();
+        safePut(response, "ignoring", ignoring);
         call.resolve(response);
     }
 
@@ -246,8 +235,8 @@ public class ScreenCaptureBookkeepingPlugin extends Plugin {
         PowerManager powerManager = (PowerManager) getContext().getSystemService(Context.POWER_SERVICE);
         boolean alreadyIgnoring = powerManager != null && powerManager.isIgnoringBatteryOptimizations(getContext().getPackageName());
         if (alreadyIgnoring) {
-            JSObject response = new JSObject();
-            response.put("ignoring", true);
+            JSONObject response = new JSONObject();
+            safePut(response, "ignoring", true);
             call.resolve(response);
             return;
         }
@@ -279,7 +268,7 @@ public class ScreenCaptureBookkeepingPlugin extends Plugin {
             return;
         }
 
-        plugin.getActivity().runOnUiThread(() -> plugin.notifyListeners("captureRecorded", plugin.toJsObject(transaction), true));
+        plugin.getActivity().runOnUiThread(() -> plugin.notifyListeners("captureRecorded", new JSONObject(java.util.Collections.singletonMap("transaction", transaction))));
     }
 
     public static void emitStatusChanged(JSONObject status) {
@@ -288,14 +277,10 @@ public class ScreenCaptureBookkeepingPlugin extends Plugin {
             return;
         }
 
-        JSObject payload = new JSObject();
-        try {
-            payload.put("status", JSObject.fromJSONObject(status));
-        } catch (JSONException ignored) {}
-        plugin.getActivity().runOnUiThread(() -> plugin.notifyListeners("statusChanged", payload, true));
+        plugin.notifyListeners("statusChanged", new JSONObject(java.util.Collections.singletonMap("status", status)));
     }
 
-    private JSObject buildStatus() {
+    private JSONObject buildStatus() {
         boolean notificationsGranted = NotificationHelper.isNotificationPermissionGranted(getContext());
         boolean accessibilityEnabled = AccessibilityCaptureService.isEnabledInSystem(getContext());
         JSONObject settings = repository().getAutoBookkeepingSettings();
@@ -328,7 +313,7 @@ public class ScreenCaptureBookkeepingPlugin extends Plugin {
             settings = repository().getAutoBookkeepingSettings();
         }
 
-        return toJsObject(settings);
+        return settings;
     }
 
     private WalletRepository repository() {
@@ -341,23 +326,13 @@ public class ScreenCaptureBookkeepingPlugin extends Plugin {
         } catch (JSONException ignored) {}
     }
 
-    private JSObject toJsObject(JSONObject object) {
-        try {
-            return JSObject.fromJSONObject(object);
-        } catch (JSONException exception) {
-            return new JSObject();
-        }
-    }
-
     private static void emitDeepLink(String deepLink) {
         ScreenCaptureBookkeepingPlugin plugin = getActivePlugin();
         if (plugin == null || plugin.getActivity() == null) {
             return;
         }
 
-        JSObject payload = new JSObject();
-        payload.put("url", deepLink);
-        plugin.getActivity().runOnUiThread(() -> plugin.notifyListeners("deepLinkReceived", payload, true));
+        plugin.notifyListeners("deepLinkReceived", new JSONObject(java.util.Collections.singletonMap("url", deepLink)));
     }
 
     private static ScreenCaptureBookkeepingPlugin getActivePlugin() {

@@ -11,7 +11,7 @@ import android.net.Uri;
 import android.os.Build;
 import android.os.PowerManager;
 import android.provider.Settings;
-import com.getcapacitor.JSObject;
+import org.json.JSONObject;
 
 /** 设备授权即时读取，不写入账本或云端。 */
 public final class AccessibilityRecoveryAccess {
@@ -21,8 +21,8 @@ public final class AccessibilityRecoveryAccess {
         return "adb shell pm grant " + context.getPackageName() + " android.permission.WRITE_SECURE_SETTINGS";
     }
 
-    public static JSObject status(Context context) {
-        JSObject result = new JSObject();
+    public static JSONObject status(Context context) throws org.json.JSONException {
+        JSONObject result = new JSONObject();
         result.put("secureSettingsGranted", context.checkSelfPermission(Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED);
         result.put("accessibilityEnabled", AccessibilityCaptureService.isEnabledInSystem(context));
         result.put("accessibilityConnected", AccessibilityRecovery.isServiceBound(context));

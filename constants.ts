@@ -1,10 +1,5 @@
 import { Category } from './types';
-import {
-  BadgeDollarSign, Briefcase, Bus, Clapperboard, Coffee, DollarSign, Dumbbell,
-  Gift, GraduationCap, HandCoins, HeartPulse, Home, Landmark, Luggage,
-  MoreHorizontal, PawPrint, PiggyBank, ReceiptText, ShieldCheck, ShoppingBag,
-  Smartphone, Star, Utensils,
-} from 'lucide-react';
+
 
 // Using a slightly more muted/sophisticated palette for categories
 export const DEFAULT_CATEGORIES: Category[] = [
@@ -53,33 +48,13 @@ export const mergeDefaultCategories = (categories: Category[] = []): Category[] 
   return [...merged, ...missingDefaults];
 };
 
-export const getIconComponent = (iconName: string) => {
-  switch (iconName) {
-    case 'Utensils': return Utensils;
-    case 'Bus': return Bus;
-    case 'ShoppingBag': return ShoppingBag;
-    case 'Home': return Home;
-    case 'Clapperboard': return Clapperboard;
-    case 'Briefcase': return Briefcase;
-    case 'DollarSign': return DollarSign;
-    case 'PiggyBank': return PiggyBank;
-    case 'BadgeDollarSign': return BadgeDollarSign;
-    case 'ReceiptText': return ReceiptText;
-    case 'HandCoins': return HandCoins;
-    case 'Landmark': return Landmark;
-    case 'HeartPulse': return HeartPulse;
-    case 'GraduationCap': return GraduationCap;
-    case 'Dumbbell': return Dumbbell;
-    case 'Star': return Star;
-    case 'Gift': return Gift;
-    case 'Coffee': return Coffee;
-    case 'Smartphone': return Smartphone;
-    case 'PawPrint': return PawPrint;
-    case 'ShieldCheck': return ShieldCheck;
-    case 'Luggage': return Luggage;
-    default: return MoreHorizontal;
-  }
+const symbols: Record<string, string> = {
+  Utensils: '🍚', Bus: '🚌', ShoppingBag: '🛍', Home: '🏠', Clapperboard: '🎬', Briefcase: '💼',
+  DollarSign: '💵', PiggyBank: '🐷', BadgeDollarSign: '💰', ReceiptText: '🧾', HandCoins: '🪙',
+  Landmark: '🏦', HeartPulse: '💊', GraduationCap: '🎓', Dumbbell: '🏋', Star: '★', Gift: '🎁',
+  Coffee: '☕', Smartphone: '📱', PawPrint: '🐾', ShieldCheck: '🛡', Luggage: '🧳',
 };
+export const categorySymbol = (name: string) => symbols[name] || '•••';
 
 export const COLORS = [
   '#171717', '#404040', '#737373', '#ef4444', '#f97316', 

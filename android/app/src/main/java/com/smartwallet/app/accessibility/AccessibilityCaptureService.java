@@ -47,7 +47,7 @@ public abstract class AccessibilityCaptureService extends AccessibilityService {
     // 页面内容停止变化后再判定，持续变化时最多等待 MAX 时长
     private static final long PAGE_SETTLE_MS = 600L;
     private static final long PAGE_MAX_SETTLE_MS = 1500L;
-    // WebView 页面层级较深，节点上限需覆盖 H5 支付结果页
+    // 银行与支付结果页可能包含较深的原生无障碍节点层级。
     private static final int MAX_NODE_DEPTH = 60;
     private static final int MAX_NODE_COUNT = 800;
     private static final int STRUCTURE_MAX_DEPTH = 5;

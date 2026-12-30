@@ -1,7 +1,7 @@
-import { getNativeAccountId, setNativeAccountId } from './nativeScope';
-import { Capacitor, PluginListenerHandle, registerPlugin } from '@capacitor/core';
+import { getNativeAccountId } from './nativeScope';
+import { nativeModule } from './host';
 
-import { DEFAULT_CATEGORIES, mergeDefaultCategories } from '../constants';
+import { DEFAULT_CATEGORIES } from '../constants';
 import {
   AutoBookkeepingSettings,
   AppSettings,
@@ -18,7 +18,6 @@ import {
   FundQuoteSourceTestResult,
   LLMConfig,
   LLMConfigTestResult,
-  RecurringProfile,
   RememberedCapturePage,
   Transaction,
   WalletSnapshot,
@@ -26,20 +25,17 @@ import {
 import {
   normalizeAssetHolding,
   normalizeAssetPerformanceSnapshot,
-  toLocalDateKey,
 } from './assetEngine';
 import { normalizeAssetQuotes } from './assetQuotes';
 import { normalizeCategoryState } from './categoryState';
-import { normalizePortfolio, recordPortfolio } from './portfolioJournal';
+import { normalizePortfolio } from './portfolioJournal';
 import { normalizeCashBalanceSetting } from './cashBalance';
-import { parseStoredValue, readWebSnapshot, STORAGE_KEYS, writeWebSnapshot } from './walletWebStorage';
 
 interface WalletDataPlugin {
   loadSnapshot(): Promise<WalletSnapshot>;
   saveSnapshot(options: { accountId?: string; snapshot: WalletSnapshot; mode?: string }): Promise<WalletSnapshot>;
   upsertTransaction(options: { accountId?: string; transaction: Transaction }): Promise<WalletSnapshot>;
   deleteTransaction(options: { accountId?: string; id: string }): Promise<WalletSnapshot>;
-  replaceTransactions(options: { accountId?: string; transactions: Transaction[] }): Promise<WalletSnapshot>;
   upsertCategory(options: { accountId?: string; category: Category }): Promise<WalletSnapshot>;
   saveLlmConfig(options: { accountId?: string; llmConfig: LLMConfig }): Promise<WalletSnapshot>;
   upsertAssetHolding(options: { accountId?: string; assetHolding: AssetHolding }): Promise<WalletSnapshot>;
@@ -75,16 +71,10 @@ interface ScreenCaptureBookkeepingPlugin {
   consumePendingDeepLink(): Promise<{ url?: string }>;
   isIgnoringBatteryOptimizations(): Promise<{ ignoring: boolean }>;
   requestIgnoreBatteryOptimization(): Promise<{ ignoring?: boolean }>;
-  addListener(
-    eventName: 'captureRecorded' | 'statusChanged' | 'deepLinkReceived',
-    listenerFunc: (payload: { transaction?: Transaction; status?: AutoBookkeepingSettings; url?: string }) => void,
-  ): Promise<PluginListenerHandle>;
 }
 
-const WalletData = registerPlugin<WalletDataPlugin>('WalletData');
-const ScreenCaptureBookkeeping = registerPlugin<ScreenCaptureBookkeepingPlugin>('ScreenCaptureBookkeeping');
-
-export const isAndroidNative = () => Capacitor.getPlatform() === 'android';
+const WalletData = nativeModule<WalletDataPlugin>('WalletData');
+export const ScreenCaptureBookkeeping = nativeModule<ScreenCaptureBookkeepingPlugin>('ScreenCaptureBookkeeping');
 
 const LEGACY_CAPTURE_PROMPT = [
   '你正在分析一张支付结果页截图。',
@@ -268,7 +258,6 @@ const normalizeAssetPerformanceHistory = (assetPerformanceHistory?: AssetPerform
         .map((snapshot) => normalizeAssetPerformanceSnapshot(snapshot))
         .filter((snapshot): snapshot is AssetPerformanceSnapshot => Boolean(snapshot))
         .sort((left, right) => left.date.localeCompare(right.date))
-        .slice(-370)
     : [];
 
 const normalizeAssetTradeRecords = (assetTradeRecords?: AssetTradeRecord[] | null) =>
@@ -359,45 +348,6 @@ const normalizeAppSettings = (appSettings?: Partial<AppSettings> | Record<string
   };
 };
 
-export const loadWebSnapshot = (): WalletSnapshot => {
-  const stored = readWebSnapshot();
-  if (stored) return normalizeSnapshot(stored);
-
-  const snapshot = buildDefaultSnapshot();
-  const storedCategories = parseStoredValue<Category[]>(STORAGE_KEYS.categories, snapshot.categories);
-
-  return {
-    ...snapshot,
-    migratedFromWebStorage: true,
-    transactions: parseStoredValue<Transaction[]>(STORAGE_KEYS.transactions, []),
-    captureLogs: normalizeCaptureLogs(parseStoredValue<CaptureAttemptLog[]>(STORAGE_KEYS.captureLogs, [])),
-    categories: mergeDefaultCategories(storedCategories),
-    recurringProfiles: parseStoredValue<RecurringProfile[]>(STORAGE_KEYS.recurringProfiles, []),
-    assetHoldings: normalizeAssetHoldings(parseStoredValue<AssetHolding[]>(STORAGE_KEYS.assetHoldings, [])),
-    assetQuoteCache: normalizeAssetQuotes(parseStoredValue<AssetQuote[]>(STORAGE_KEYS.assetQuoteCache, [])),
-    portfolioJournal: normalizePortfolio(parseStoredValue(STORAGE_KEYS.portfolioJournal, [])),
-    assetRecurringPlans: normalizeAssetRecurringPlans(parseStoredValue<AssetRecurringPlan[]>(STORAGE_KEYS.assetRecurringPlans, [])),
-    assetPerformanceHistory: normalizeAssetPerformanceHistory(
-      parseStoredValue<AssetPerformanceSnapshot[]>(STORAGE_KEYS.assetPerformanceHistory, []),
-    ),
-    assetTradeRecords: normalizeAssetTradeRecords(parseStoredValue<AssetTradeRecord[]>(STORAGE_KEYS.assetTradeRecords, [])),
-    llmConfig: normalizeLlmConfig(parseStoredValue<Partial<LLMConfig>>(STORAGE_KEYS.llmConfig, {})),
-    appSettings: normalizeAppSettings(parseStoredValue<Record<string, unknown>>(STORAGE_KEYS.appSettings, {})),
-    autoBookkeepingSettings: normalizeAutoBookkeepingSettings(
-      parseStoredValue<Record<string, unknown>>(STORAGE_KEYS.autoBookkeepingSettings, {}),
-    ),
-  };
-};
-
-export const saveWebSnapshot = (snapshot: WalletSnapshot) => {
-  writeWebSnapshot({
-    ...snapshot,
-    portfolioJournal: recordPortfolio(snapshot.portfolioJournal, snapshot.assetHoldings, toLocalDateKey(new Date())),
-  });
-};
-
-export { hasLegacyWebStorage } from './walletWebStorage';
-
 export const normalizeSnapshot = (snapshot?: Partial<WalletSnapshot> | null): WalletSnapshot => {
   const defaults = buildDefaultSnapshot();
   const normalizedCategoryState = normalizeCategoryState({
@@ -428,8 +378,17 @@ export const normalizeSnapshot = (snapshot?: Partial<WalletSnapshot> | null): Wa
 };
 
 export const loadNativeSnapshot = async () => {
-  const snapshot = normalizeSnapshot(await WalletData.loadSnapshot());
-  setNativeAccountId(snapshot.cloudAccountId ?? 'local');
+  const raw = await WalletData.loadSnapshot();
+  if (!raw?.cloudAccountId || !Number.isSafeInteger(raw.localRevision) ||
+      ![raw.transactions, raw.categories, raw.assetHoldings, raw.assetTradeRecords, raw.assetPerformanceHistory].every(Array.isArray) ||
+      [raw.assetRecurringPlans, raw.recurringProfiles, raw.assetQuoteCache, raw.captureLogs, raw.portfolioJournal]
+        .some(records => records !== undefined && !Array.isArray(records))) {
+    throw Error('账本数据不完整');
+  }
+  const snapshot = normalizeSnapshot(raw);
+  if (snapshot.assetRecurringPlans.length !== (raw.assetRecurringPlans?.length ?? 0) ||
+      snapshot.assetHoldings.length !== raw.assetHoldings.length || snapshot.assetTradeRecords.length !== raw.assetTradeRecords.length ||
+      snapshot.assetPerformanceHistory.length !== raw.assetPerformanceHistory.length) throw Error('持仓或收益记录无效');
   return snapshot;
 };
 
@@ -441,9 +400,6 @@ export const saveNativeTransaction = async (transaction: Transaction) =>
 
 export const deleteNativeTransaction = async (id: string) =>
   normalizeSnapshot(await WalletData.deleteTransaction({ accountId: getNativeAccountId(), id }));
-
-export const replaceNativeTransactions = async (transactions: Transaction[]) =>
-  normalizeSnapshot(await WalletData.replaceTransactions({ accountId: getNativeAccountId(), transactions }));
 
 export const saveNativeCategory = async (category: Category) =>
   normalizeSnapshot(await WalletData.upsertCategory({ accountId: getNativeAccountId(), category }));
@@ -504,155 +460,3 @@ export const testNativeFundQuoteSource = async (
 
 export const analyzeNativeAssetScreenshot = async (imageBase64: string): Promise<AssetScreenshotAnalysisResult> =>
   WalletData.analyzeAssetScreenshot({ accountId: getNativeAccountId(), imageBase64 });
-
-export { syncWebAssetQuotes, syncWebFundQuoteForTradeDate, syncWebWeeklyAssetQuotes } from './assetQuoteApi';
-
-export const getNativeAutoBookkeepingStatus = async () => {
-  if (!isAndroidNative()) {
-    return defaultAutoBookkeepingSettings();
-  }
-
-  return {
-    ...defaultAutoBookkeepingSettings(),
-    ...(await ScreenCaptureBookkeeping.getStatus()),
-  };
-};
-
-export const openNativeAccessibilitySettings = async () => {
-  if (!isAndroidNative()) {
-    return defaultAutoBookkeepingSettings();
-  }
-
-  return {
-    ...defaultAutoBookkeepingSettings(),
-    ...(await ScreenCaptureBookkeeping.openAccessibilitySettings()),
-  };
-};
-
-export const setNativePaymentAutoCapture = async (enabled: boolean) => {
-  if (!isAndroidNative()) {
-    return { ...defaultAutoBookkeepingSettings(), paymentAutoCapture: enabled };
-  }
-
-  return {
-    ...defaultAutoBookkeepingSettings(),
-    ...(await ScreenCaptureBookkeeping.setPaymentAutoCapture({ enabled })),
-  };
-};
-
-export const removeNativeRememberedPage = async (key: string) => {
-  if (!isAndroidNative()) {
-    return defaultAutoBookkeepingSettings();
-  }
-
-  return normalizeAutoBookkeepingSettings(await ScreenCaptureBookkeeping.removeRememberedPage({ key }));
-};
-
-export const captureNativeNow = async () => {
-  if (!isAndroidNative()) {
-    return defaultAutoBookkeepingSettings();
-  }
-
-  return {
-    ...defaultAutoBookkeepingSettings(),
-    ...(await ScreenCaptureBookkeeping.captureNow()),
-  };
-};
-
-export const retryNativeCaptureLog = async (logId: string) => {
-  if (!isAndroidNative()) {
-    return defaultAutoBookkeepingSettings();
-  }
-
-  return {
-    ...defaultAutoBookkeepingSettings(),
-    ...(await ScreenCaptureBookkeeping.retryCaptureLog({ logId })),
-  };
-};
-
-export const testNativeModelConfig = async (): Promise<LLMConfigTestResult> => {
-  if (!isAndroidNative()) {
-    return {
-      ok: false,
-      message: '当前环境不支持原生模型测试',
-      elapsedMs: 0,
-      httpStatus: 0,
-      endpoint: '',
-      modelName: '',
-      assistantReplyRaw: '',
-      responseBodyRaw: '',
-      failureStage: 'platform',
-    };
-  }
-
-  const result = await ScreenCaptureBookkeeping.testModelConfig();
-  return {
-    ok: false,
-    message: '',
-    elapsedMs: 0,
-    httpStatus: 0,
-    endpoint: '',
-    modelName: '',
-    assistantReplyRaw: '',
-    responseBodyRaw: '',
-    failureStage: '',
-    ...result,
-  };
-};
-
-export const consumePendingNativeDeepLink = async () => {
-  if (!isAndroidNative()) {
-    return '';
-  }
-
-  const { url } = await ScreenCaptureBookkeeping.consumePendingDeepLink();
-  return url ?? '';
-};
-
-export const isNativeIgnoringBatteryOptimizations = async (): Promise<boolean> => {
-  if (!isAndroidNative()) {
-    return true;
-  }
-
-  const { ignoring } = await ScreenCaptureBookkeeping.isIgnoringBatteryOptimizations();
-  return ignoring;
-};
-
-export const requestNativeIgnoreBatteryOptimization = async (): Promise<boolean> => {
-  if (!isAndroidNative()) {
-    return true;
-  }
-
-  await ScreenCaptureBookkeeping.requestIgnoreBatteryOptimization();
-  return isNativeIgnoringBatteryOptimizations();
-};
-
-export const addNativeCaptureListener = async (
-  listener: (transaction?: Transaction) => void,
-): Promise<PluginListenerHandle | null> => {
-  if (!isAndroidNative()) {
-    return null;
-  }
-
-  return ScreenCaptureBookkeeping.addListener('captureRecorded', ({ transaction }) => listener(transaction));
-};
-
-export const addNativeStatusListener = async (
-  listener: (status?: AutoBookkeepingSettings) => void,
-): Promise<PluginListenerHandle | null> => {
-  if (!isAndroidNative()) {
-    return null;
-  }
-
-  return ScreenCaptureBookkeeping.addListener('statusChanged', ({ status }) => listener(status));
-};
-
-export const addNativeDeepLinkListener = async (
-  listener: (url?: string) => void,
-): Promise<PluginListenerHandle | null> => {
-  if (!isAndroidNative()) {
-    return null;
-  }
-
-  return ScreenCaptureBookkeeping.addListener('deepLinkReceived', ({ url }) => listener(url));
-};

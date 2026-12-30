@@ -2,14 +2,16 @@ param([string]$Server = 'vps', [ValidateRange(1, 65535)][int]$Port = 2222, [swit
 $ErrorActionPreference = 'Stop'
 $projectPath = Split-Path $PSScriptRoot -Parent
 $env:JAVA_HOME = 'E:\Java\jdk-21'
-$env:PATH = 'E:\Java\jdk-21\bin;' + $env:PATH
+if (!(Test-Path $env:JAVA_HOME)) { $env:JAVA_HOME = 'E:\Programs\Java\jdk-21' }
+$env:PATH = "$env:JAVA_HOME\bin;" + $env:PATH
 $buildToolsPath = 'E:\AndroidStudioSDK\build-tools\36.1.0'
+if (!(Test-Path $buildToolsPath)) { $buildToolsPath = 'E:\Programs\AndroidStudioSDK\build-tools\36.1.0' }
 function Assert-CommandSuccess([string]$Message) { if ($LASTEXITCODE -ne 0) { throw $Message } }
 Push-Location $projectPath
 try {
     if (!$SkipBuild) {
         & npm.cmd run android:sync
-        Assert-CommandSuccess '网页构建失败'
+        Assert-CommandSuccess 'NSH 构建失败'
         Push-Location (Join-Path $projectPath 'android')
         try { & .\gradlew.bat assembleDebug; Assert-CommandSuccess 'Debug 打包失败' }
         finally { Pop-Location }

@@ -1,93 +1,42 @@
+# SmartWallet 记账
 
+Android 单端记账与资产管理应用。界面由 Native Shell（NSH）渲染为 Android 原生视图；Java 宿主管理 SQLite、截图识别、后台任务、同步和应用更新。云端为 Node.js 24、Fastify、PostgreSQL 16 和 Nginx。
 
-# SmartWallet
-
-记账与资产管理应用。前端为 React + Vite，通过 Capacitor 打包成 Android App，自带一套 Node.js + PostgreSQL 云端服务做多设备同步、行情汇率和应用内更新。数据以本地 SQLite 为准，云端保存加密副本。
-
-> 内部使用项目，仅构建和分发 Debug APK，沿用本机固定 Debug 签名，应用 ID `com.smartwallet.app`。
+仅供内部使用，应用 ID `com.smartwallet.app`，沿用固定 Debug 签名。没有浏览器客户端，不需要 WebView、Capacitor 或单独的前端开发服务器。
 
 ## 功能
 
-- **记账** — 计算器键盘录入金额，自定义分类，支持周期性收支（定投/定期账单）。
-- **资产管理** — 股票、基金持仓的加减仓与定投，成交价按金额/份额/成交价三栏联动自动算出；行情按周更新，展示市值、持有收益、收益率，并换算美元持仓到人民币。
-- **数据统计** — 收支概览、分类占比、趋势图表。
-- **AI 分析** — 基于消费数据生成财务健康评估和理财建议，含财富自由测算。
-- **截图自动入账**（Android） — 无障碍截图后由模型一次识别并判断截图类型：支付/账单页自动生成记账记录，持仓页自动对比现有持仓判定建仓/加仓/减仓/改成本并写入交易。可从通知栏直接触发，无需回到 App。
-- **多设备同步** — 账本操作先落本地 SQLite 事务，再增量推送到云端；云端保存整体加密副本，支持恢复与设备间拉取。
-- **应用内更新** — 启动时检查服务器版本，设置页可手动检查；下载后校验大小与 SHA-256 再交系统安装。
+- 账单：计算器、收支分类、日期和摘要编辑、截图自动入账。
+- 统计：按周、月、年查看收支、分类占比、趋势和账单明细。
+- 资产：股票、基金、美股、人民币与美元现金、交易、定投、截图导入、收益历史和财务自由测算。
+- 设置：云账户、只读 API、JSON 备份与恢复、模型和自动记账设置、识别记录、行情源及应用更新。
 
-## 技术栈
+## 结构
 
-**前端/App**：React 19 Vite 6 TypeScript 5.8 Capacitor 7 (Android) Recharts Lucide Vitest
+- `App.tsx`、`components/`：NSH TSX 页面、原生输入和 Plot 图表。
+- `services/session.ts`：信号状态、导航、生命周期、账户切换、同步和行情刷新。
+- `services/host.ts`、`services/walletStore.ts`：宿主调用和账本快照校验。
+- `android/app/src/main/java/com/smartwallet/app/`：`MainActivity` 只加载 APK 中的 `nsh/bundle.nshc`；`HostModule` 注册原生方法。`data/`、`assets/`、`screencapture/`、`accessibility/` 为业务实现。
+- `server/`：云服务和客户端与服务端共享的现金计算规则。
+- `tests/wallet.test.tsx`：NSH 无界面交互测试。旧版存储格式只用于兼容性测试，不打进 APK。
 
-**云端**：Node.js 24 Fastify PostgreSQL 16 Nginx (HTTPS)
+## 本地构建
 
-**AI**：兼容 OpenAI `chat/completions` 的多模态模型（支持图片输入），接口与密钥在应用设置内配置。
-
-## 目录结构
-
-```
-App.tsx, index.tsx       应用入口与主框架（底部四个页签）
-components/               各页面与交互组件（记账、资产、统计、设置、云账户、更新等）
-services/                纯逻辑层，带单元测试
-  assetEngine.ts           持仓/行情/成交价/截图 diff 计算
-  analysisEngine.ts        财务分析快照
-  wealthFreedom.ts         财富自由测算
-  walletStore.ts           本地快照读写与归一化
-  cloudSync.ts             云端同步插件桥接
-  appUpdate.ts             应用内更新
-types.ts                 全部数据模型（Transaction / AssetHolding / WalletSnapshot 等）
-android/                 Capacitor Android 工程（原生记账、截图识别、同步、无障碍恢复）
-server/                  云端服务（同步、鉴权、行情汇率、更新分发）
-docs/                    运维与接入文档
-scripts/                 发布与数据导出脚本
-```
-
-Android 原生代码按职责分包：`screencapture`（截图识别与通知）、`assets`（持仓识别与变更应用）、`data`（本地仓库与数据库）、`accessibility`（无障碍采集与自动恢复）。
-
-## 本地开发
-
-需要 Node.js。
-
-```bash
-npm install
-npm run dev          # 启动 Web 开发服务器
-npm test             # 运行 Vitest 单元测试
-npm run build        # 构建 Web 产物到 dist/
-```
-
-## Android 构建
-
-本机需设置 `JAVA_HOME` 指向 JDK 21。
-
-```bash
-npm run android:sync   # 构建 Web 并同步到 Android 工程
-npm run android:open   # 在 Android Studio 打开
-npm run android:run    # 构建并安装到已连接的设备
-```
-
-最低 SDK 30，目标/编译 SDK 35。
-
-## 应用更新分发
-
-始终发布 Debug APK 并沿用本机固定 Debug 签名。发布前递增 `android/app/build.gradle` 的 `versionCode` 并更新 `versionName`，然后在项目根目录执行：
+构建机使用 Windows 或 Linux x64、Node.js 22/24、JDK 21、Android SDK 35 和 NDK `28.2.13676358`。最低系统版本 Android 11（API 30）。先配置 `JAVA_HOME`、`PATH` 和 SDK 路径，确保本机固定 Debug 签名文件已存在。
 
 ```powershell
-.\scripts\publish-android-update.ps1
+npm ci
+npm run check
+Push-Location android
+try { .\gradlew.bat testDebugUnitTest assembleDebug } finally { Pop-Location }
 ```
 
-脚本执行 `assembleDebug`，校验包名、可调试状态与固定签名，通过 SSH 原子发布到服务器。安装包与版本清单保存在仓库外 `/var/lib/wallet/releases`。完整的构建、发布、校验、首次接入和故障处理见 [docs/Android更新分发.md](docs/Android更新分发.md)。
+`npm run check` 依次构建 NSH、检查类型、运行 Vitest 和 NSH 测试。Gradle `preBuild` 也会自动构建界面。`scripts/nsh.mjs` 固定 NSH 0.11.1，首次通过 `curl` 下载并校验官方工具和 Android AAR，解压需 `tar`（Linux 还需 `unzip`）。`.tools/`、`.nsh/`、`dist/` 为本地工具和生成物，不提交。NSH 生成类型后再单独运行 `tsc`。
 
-## 云端服务
+APK：`android/app/build/outputs/apk/debug/app-debug.apk`。只在核对包名、签名和版本后用 `adb install -r` 覆盖安装。不要卸载旧应用或重建签名。`main` 的自动发布和手动补发见 [Android 更新分发](docs/Android更新分发.md)。
 
-部署、协议、备份还原、密钥与排查步骤见 [server/README.md](server/README.md)。相关文档：
+## 数据与运维
 
-- [docs/云端同步与调试.md](docs/云端同步与调试.md) — 同步机制与 Debug 调试
-- [docs/无障碍自动恢复.md](docs/无障碍自动恢复.md) — 无障碍服务绑定的自动恢复
-
-## 数据与安全
-
-- 账本改动与待上传操作在同一 SQLite 事务提交；Android 数据库为 `wallet-v2.db`。
-- 云端对账本记录和模型配置整体加密，启用强制行级安全（RLS），服务角色无超级用户或 BYPASSRLS 权限。
-- 数据库凭据、模型密钥、登录密码、服务器主密钥和用户数据副本均不提交到仓库。
-- 手机端可导出 JSON 作为服务器外的账本副本。
+- 已运行 SQLite 版本的设备原地继续使用 `wallet-v2.db`、现有账户和 Android Keystore。账本变更和待上传操作在同一事务内保存。仅保存在旧浏览器存储中的数据需先在旧版中导出；NSH 不读取浏览器本地存储。
+- 文件导入导出通过 Android 系统文件选择器。备份不包含登录凭据、模型密钥或截图原图。用户账本、密钥和服务器配置不得提交。
+- 服务端部署与恢复：[server/README.md](server/README.md)；[云端同步与调试](docs/云端同步与调试.md)；[无障碍自动恢复](docs/无障碍自动恢复.md)。

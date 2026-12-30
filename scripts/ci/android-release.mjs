@@ -20,9 +20,10 @@ if (operation === 'next') {
     throw new Error('线上 Debug 版本号无效');
   }
   const [, major, minor, patch] = base;
-  // 内测已分发至 42（2.4.28），正式更新必须能覆盖所有内测版本。
-  const nextCode = Math.max(currentCode + 1, 43);
-  const candidate = Math.max(Number(patch) + 1, major === '2' && minor === '4' ? 29 : 0);
+  // 避免覆盖迁移分支本地验证包（2.5.0-nsh-debug，versionCode 46）。
+  const nextCode = Math.max(currentCode + 1, 47);
+  const minimumPatch = major === '2' && minor === '4' ? 29 : major === '2' && minor === '5' ? 1 : 0;
+  const candidate = Math.max(Number(patch) + 1, minimumPatch);
   if (!Number.isSafeInteger(candidate)) throw new Error('线上 Debug 版本名无效');
   await appendFile(process.env.GITHUB_OUTPUT, `code=${nextCode}\nname=${major}.${minor}.${candidate}-debug\n`);
 } else if (operation === 'verify') {
