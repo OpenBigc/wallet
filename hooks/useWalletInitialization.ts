@@ -10,7 +10,6 @@ import {
   normalizeSnapshot,
 } from '../services/walletStore';
 import { Cloud, getCloudStatus } from '../services/cloudSync';
-import { getNativeAccountId } from '../services/nativeScope';
 import type { PluginListenerHandle } from '@capacitor/core';
 import type { WalletSnapshot, AutoBookkeepingSettings, Transaction } from '../types';
 
@@ -61,17 +60,23 @@ export const useWalletInitialization = (options: Options) => {
       else signal.addEventListener('abort', remove, { once: true });
     };
 
+    // 冷启动时首次读到的账号只用于建立基准，不能当成从本地账号切换。
+    let previousAccount: string | undefined;
+    const refreshAccount = async () => {
+      const { accountId } = await getCloudStatus();
+      if (signal.aborted) return;
+      if (previousAccount !== undefined && previousAccount !== accountId) {
+        setIsAddModalOpen(false);
+        setEditingTransaction(null);
+        setPendingEditTransactionId('');
+      }
+      previousAccount = accountId;
+    };
+
     const startCloudSync = async () => {
-      let previousAccount = getNativeAccountId();
       const update = async () => {
-        const status = await getCloudStatus();
+        await refreshAccount();
         if (signal.aborted) return;
-        if (status.accountId !== previousAccount) {
-          previousAccount = status.accountId;
-          setIsAddModalOpen(false);
-          setEditingTransaction(null);
-          setPendingEditTransactionId('');
-        }
         await refreshNativeSnapshot(signal);
       };
       void listen(Cloud.addListener('cloudChanged', event => {
@@ -88,7 +93,7 @@ export const useWalletInitialization = (options: Options) => {
         window.removeEventListener('online', sync);
         document.removeEventListener('visibilitychange', sync);
       }, { once: true });
-      await getCloudStatus();
+      await refreshAccount();
       sync();
     };
 
@@ -105,7 +110,10 @@ export const useWalletInitialization = (options: Options) => {
         if (signal.aborted) return;
         let initialSnapshot = runningInAndroid ? await loadNativeSnapshot() : normalizeSnapshot(loadWebSnapshot());
         if (signal.aborted) return;
-        if (runningInAndroid) initialSnapshot = await mergeWithLegacyWebStorage(initialSnapshot);
+        if (runningInAndroid) {
+          previousAccount ??= initialSnapshot.cloudAccountId ?? 'local';
+          initialSnapshot = await mergeWithLegacyWebStorage(initialSnapshot);
+        }
         if (signal.aborted) return;
         const resolvedSnapshot = await resolveSnapshotOnLoad(initialSnapshot);
         if (signal.aborted) return;
