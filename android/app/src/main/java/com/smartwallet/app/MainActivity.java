@@ -11,6 +11,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(WalletDataPlugin.class);
         registerPlugin(CloudSyncPlugin.class);
         registerPlugin(AppUpdatePlugin.class);
+        registerPlugin(RecentsPlugin.class);
         registerPlugin(ScreenCaptureBookkeepingPlugin.class);
         super.onCreate(savedInstanceState);
         getOnBackPressedDispatcher().addCallback(this, new androidx.activity.OnBackPressedCallback(true) {

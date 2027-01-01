@@ -25,6 +25,7 @@ import AutoBookkeepingSettings from './settings/AutoBookkeepingSettings';
 import BackupSettings from './settings/BackupSettings';
 import ModelSettings from './settings/ModelSettings';
 import PreferencesSettings from './settings/PreferencesSettings';
+import RecentsSetting from './settings/RecentsSetting';
 import UpdateSettings from './settings/UpdateSettings';
 import SettingsPanel, { SectionHeader } from './settings/SettingsPanel';
 
@@ -158,6 +159,7 @@ const Settings: React.FC<SettingsProps> = (props) => {
           <SettingsPanel id="preferences" title="统计与行情" open={activeSection === 'preferences'} onToggle={toggleSection}>
             <PreferencesSettings appSettings={props.appSettings} onUpdateAppSettings={props.onUpdateAppSettings} onTestFundQuoteSource={props.onTestFundQuoteSource} />
           </SettingsPanel>
+          {isAndroidNative && <RecentsSetting />}
           {isAndroidNative && <UpdateSettings />}
         </div>
       </section>
